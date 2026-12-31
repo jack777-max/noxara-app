@@ -159,7 +159,7 @@ export default function App() {
 
   return <div className="wrap">
     <nav>
-      <div className="logo"><div className="mark">N</div>NOX<span>ARA</span></div>
+      <div className="logo"><img className="mark" src="/logo.webp" alt="Noxara logo" />NOX<span>ARA</span></div>
       <div className="menu"><a href="#launch">Launch</a><a href="#autopilot">Autopilot</a><a href="#fees">Fees</a><a href="#status">Status</a></div>
       <WalletMultiButton />
     </nav>
