@@ -1,1 +1,37 @@
-{"dependencies":{"@meteora-ag/dynamic-bonding-curve-sdk":"^2.0.0","@pump-fun/pump-sdk":"latest","@solana/wallet-adapter-base":"latest","@solana/wallet-adapter-phantom":"latest","@solana/wallet-adapter-react":"latest","@solana/wallet-adapter-react-ui":"latest","@solana/wallet-adapter-solflare":"latest","@solana/web3.js":"^1.98.4","bn.js":"latest","buffer":"latest","process":"latest","react":"latest","react-dom":"latest"},"devDependencies":{"@types/bn.js":"latest","@types/react":"latest","@types/react-dom":"latest","@vitejs/plugin-react":"latest","typescript":"latest","vite":"latest","vite-plugin-node-polyfills":"latest"},"name":"noxara-app","private":true,"scripts":{"build":"tsc -b && vite build","dev":"vite --host 0.0.0.0","preview":"vite preview --host 0.0.0.0","test:builders":"node tests/builders.test.mjs"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {
+    "@meteora-ag/dynamic-bonding-curve-sdk": "^2.0.0",
+    "@pump-fun/pump-sdk": "latest",
+    "@solana/wallet-adapter-base": "latest",
+    "@solana/wallet-adapter-phantom": "latest",
+    "@solana/wallet-adapter-react": "latest",
+    "@solana/wallet-adapter-react-ui": "latest",
+    "@solana/wallet-adapter-solflare": "latest",
+    "@solana/web3.js": "^1.98.4",
+    "bn.js": "latest",
+    "buffer": "latest",
+    "process": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "@wallet-standard/app": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/bn.js": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "latest",
+    "typescript": "latest",
+    "vite": "latest",
+    "vite-plugin-node-polyfills": "latest"
+  },
+  "name": "noxara-app",
+  "private": true,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "dev": "vite --host 0.0.0.0",
+    "preview": "vite preview --host 0.0.0.0",
+    "test:builders": "node tests/builders.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

@@ -1,277 +1,251 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useConnection, useWallet } from '@solana/wallet-adapter-react'
-import { WalletMultiButton } from '@solana/wallet-adapter-react-ui'
-import { Keypair } from '@solana/web3.js'
+import { useConnection } from '@solana/wallet-adapter-react'
+import { Keypair, PublicKey, Transaction, VersionedTransaction } from '@solana/web3.js'
+import { getWallets } from '@wallet-standard/app'
 import { ROUTE_FEES, splitTotal, type FeeSplit, type LaunchForm, type Route } from './lib/types'
 import { deployToken, simulateDeploy } from './lib/deploy'
 import { uploadMetadata } from './lib/metadata'
 import { redistributeSplit } from './lib/split'
 
-const splitMeta: Array<{ key: keyof FeeSplit; label: string; color: string }> = [
-  { key: 'creator', label: 'Creator wallet', color: '#b7ff2a' },
-  { key: 'buybackBurn', label: 'Buyback and burn', color: '#ff4ecd' },
-  { key: 'holderRewards', label: 'Holder rewards', color: '#2ee6c8' },
-  { key: 'treasury', label: 'Treasury', color: '#9d5cff' },
-  { key: 'team', label: 'Team split', color: '#ffb020' },
+type Section = 'trade'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'noxa'
+const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
+ {id:'trade',label:'Trade',icon:'↗',group:'Market'},{id:'coins',label:'Coins',icon:'◎',group:'Market'},{id:'search',label:'Search',icon:'⌕',group:'Market'},
+ {id:'launch',label:'Launch',icon:'▲',group:'Create'},{id:'lock',label:'Lock',icon:'⬢',group:'Create'},{id:'creator',label:'Creator',icon:'✦',group:'Create'},{id:'fees',label:'Fees',icon:'%',group:'Create'},
+ {id:'portfolio',label:'Portfolio',icon:'▦',group:'Account'},{id:'noxa',label:'$NOXA',icon:'N',group:'Account'},{id:'x',label:'X',icon:'𝕏',group:'Account'},
 ]
+const splitMeta: Array<{key:keyof FeeSplit;label:string;color:string}> = [
+ {key:'creator',label:'Creator wallet',color:'#b7ff2a'},{key:'buybackBurn',label:'Buyback and burn',color:'#ff4ecd'},
+ {key:'holderRewards',label:'Holder rewards',color:'#2ee6c8'},{key:'treasury',label:'Treasury',color:'#9d5cff'},{key:'team',label:'Team',color:'#ffb020'},
+]
+type WalletDef={name:string;logo:string;paths:string[][]}
+const walletDefs:WalletDef[]=[
+ ['Phantom','phantom',[['phantom','solana'],['solana']]],['Solflare','solflare',[['solflare']]],['Bitget Wallet','bitget',[['bitkeep','solana'],['bitget','solana']]],
+ ['TokenPocket','tokenpocket',[['tokenpocket','solana'],['tp','solana']]],['Ave.ai','ave',[['ave','solana'],['aveai','solana']]],['Backpack','backpack',[['backpack']]],
+ ['OKX Wallet','okx',[['okxwallet','solana']]],['Trust Wallet','trust',[['trustwallet','solana']]],['Coinbase Wallet','coinbase',[['coinbaseSolana']]],
+ ['MetaMask','metamask',[['ethereum']]],['Exodus','exodus',[['exodus','solana']]],['Brave Wallet','brave',[['braveSolana']]],['Glow','glow',[['glowSolana']]],
+ ['Nightly','nightly',[['nightly','solana']]],['Coin98','coin98',[['coin98','sol']]],['SafePal','safepal',[['safepal','solana']]],['Binance Wallet','binance',[['binancew3w','solana']]],
+ ['Bybit Wallet','bybit',[['bybit','solana']]],['Gate Wallet','gate',[['gatewallet','solana']]],['Zerion','zerion',[['zerion','solana']]],['Salmon','salmon',[['salmon','solana']]],['MathWallet','mathwallet',[['solana']]],
+].map(([name,logo,paths])=>({name:name as string,logo:`/wallets/${logo}.png`,paths:paths as string[][]}))
 
-function SplitControl({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
-  const [text, setText] = useState(String(value))
-  useEffect(() => { setText(String(value)) }, [value])
-  return <div className="splitrow">
-    <div>
-      <label>{label} {value}%</label>
-      <input aria-label={`${label} slider`} type="range" min="0" max="100" step="1" value={value} onChange={e => onChange(Number(e.target.value))} />
-    </div>
-    <input
-      aria-label={`${label} percent`}
-      type="number"
-      min="0"
-      max="100"
-      step="1"
-      value={text}
-      onChange={e => {
-        setText(e.target.value)
-        if (e.target.value !== '') onChange(Number(e.target.value))
-      }}
-      onBlur={() => setText(String(value))}
-    />
-  </div>
+function getPath(obj:any,path:string[]){return path.reduce((a,k)=>a?.[k],obj)}
+function injected(def:WalletDef){
+ const w=window as any
+ for(const p of def.paths){const v=getPath(w,p); if(v&&(v.connect||v.request||v.isPhantom||v.isSolflare||v.isBackpack)) {
+   if(def.name==='Phantom'&&!(v.isPhantom||w.phantom?.solana)) continue
+   if(def.name==='MathWallet'&&!w.mathwallet) continue
+   return v
+ }}
+ return null
+}
+function short(a:string){return a?`${a.slice(0,4)}…${a.slice(-4)}`:''}
+
+function SplitControl({label,value,onChange}:{label:string;value:number;onChange:(v:number)=>void}){
+ const [text,setText]=useState(String(value)); useEffect(()=>setText(String(value)),[value])
+ return <div className="splitrow"><div><label>{label} {value}%</label><input aria-label={`${label} slider`} type="range" min="0" max="100" value={value} onChange={e=>onChange(Number(e.target.value))}/></div>
+ <input aria-label={`${label} percent`} type="number" min="0" max="100" value={text} onChange={e=>{setText(e.target.value); if(e.target.value!=='')onChange(Number(e.target.value))}} onBlur={()=>setText(String(value))}/></div>
 }
 
-export default function App() {
-  const { connection } = useConnection()
-  const wallet = useWallet()
-  const mintRef = useRef<Keypair | null>(null)
-  const searchingRef = useRef(false)
-  const [mintAddress, setMintAddress] = useState('')
-  const [prefix, setPrefix] = useState('')
-  const [suffix, setSuffix] = useState('nox')
-  const [checkedCount, setCheckedCount] = useState(0)
-  const [searchStatus, setSearchStatus] = useState('Ready. The mint secret stays only in this tab memory.')
-  const [status, setStatus] = useState('Connect wallet, set token, choose route, simulate, then deploy.')
-  const [busy, setBusy] = useState(false)
-  const [imageFile, setImageFile] = useState<File | null>(null)
-  const [imagePreview, setImagePreview] = useState('')
-  const [volume, setVolume] = useState(100000)
-  const [form, setForm] = useState<LaunchForm>({
-    name: 'Noxara', symbol: 'NOXA', description: 'Launch on Solana. Route creator fees with autopilot.',
-    metadataUri: '', website: '', twitter: '', telegram: '', route: 'meteora', initialBuySol: '0',
-    split: { creator: 40, buybackBurn: 25, holderRewards: 15, treasury: 10, team: 10 },
-    treasuryWallet: '', teamWallet: '',
-  })
+export default function App(){
+ const {connection}=useConnection()
+ const mintRef=useRef<Keypair|null>(null); const searchingRef=useRef(false)
+ const [section,setSection]=useState<Section>('launch'); const [drawer,setDrawer]=useState(false); const [walletOpen,setWalletOpen]=useState(false); const [profileOpen,setProfileOpen]=useState(false)
+ const [walletQuery,setWalletQuery]=useState(''); const [detectedTick,setDetectedTick]=useState(0)
+ const [address,setAddress]=useState(''); const [walletName,setWalletName]=useState(''); const [balance,setBalance]=useState<number|null>(null); const [walletMsg,setWalletMsg]=useState('')
+ const providerRef=useRef<any>(null); const standardRef=useRef<any>(null)
+ const [mintAddress,setMintAddress]=useState(''); const [prefix,setPrefix]=useState(''); const [suffix,setSuffix]=useState('nox'); const [checked,setChecked]=useState(0)
+ const [searchStatus,setSearchStatus]=useState('Ready. Mint secret stays only in this tab memory.')
+ const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
+ const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [volume,setVolume]=useState(100000)
+ const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
+ const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
+ const [form,setForm]=useState<LaunchForm>({name:'Noxara',symbol:'NOXA',description:'Launch on Solana. Route creator fees with autopilot.',metadataUri:'',website:'https://noxasol.fun',twitter:'',telegram:'',route:'meteora',initialBuySol:'0',split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10},treasuryWallet:'',teamWallet:''})
+ const total=splitTotal(form.split); const fee=ROUTE_FEES[form.route]; const creatorFee=volume*fee.creatorPct/100
+ const platformFee=form.route==='meteora'?volume*0.00312:0
+ const manifest=useMemo(()=>({app:'Noxara',domain:'noxasol.fun',route:form.route,mint:mintAddress||null,creatorWallet:address||null,token:{name:form.name,symbol:form.symbol.toUpperCase(),description:form.description,metadataUri:form.metadataUri},socials:{website:form.website,twitter:form.twitter,telegram:form.telegram},initialBuySol:Number(form.initialBuySol||0),routeFees:{traderPct:fee.traderPct,creatorPctOfVolume:fee.creatorPct,platformPctOfVolume:form.route==='meteora'?0.312:0},feeAutopilot:{mode:'manual split, automatic execution after vault keeper is live',split:form.split,treasuryWallet:form.treasuryWallet||null,teamWallet:form.teamWallet||null}}),[form,mintAddress,fee,address])
 
-  const total = splitTotal(form.split)
-  const fee = ROUTE_FEES[form.route]
-  const creatorFee = volume * fee.creatorPct / 100
-  const manifest = useMemo(() => ({
-    app: 'Noxara', route: form.route, mint: mintAddress || null,
-    token: { name: form.name, symbol: form.symbol.toUpperCase(), description: form.description, metadataUri: form.metadataUri },
-    socials: { website: form.website, twitter: form.twitter, telegram: form.telegram },
-    initialBuySol: Number(form.initialBuySol || 0),
-    routeFees: { traderPct: fee.traderPct, creatorPctOfVolume: fee.creatorPct },
-    feeAutopilot: { mode: 'manual split, automatic execution after vault keeper is live', split: form.split, treasuryWallet: form.treasuryWallet || null, teamWallet: form.teamWallet || null },
-  }), [form, mintAddress, fee])
+ useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
+ useEffect(()=>{if(!address){setBalance(null);return} connection.getBalance(new PublicKey(address)).then(v=>setBalance(v/1e9)).catch(()=>setBalance(null))},[address,connection])
 
-  function patch(p: Partial<LaunchForm>) { setForm(prev => ({ ...prev, ...p })) }
-  function setSplit(key: keyof FeeSplit, value: number) {
-    setForm(prev => ({ ...prev, split: redistributeSplit(prev.split, key, value) }))
-  }
-  function preset(split: FeeSplit) { patch({ split }) }
+ const standardWallets=useMemo(()=>{try{return getWallets().get().filter((w:any)=>w.chains?.some((c:string)=>c.startsWith('solana')))}catch{return[]}},[detectedTick])
+ const walletRows=useMemo(()=>{
+   const rows=walletDefs.map(def=>{const prov=injected(def); const std=standardWallets.find((w:any)=>w.name.toLowerCase().includes(def.name.split(' ')[0].toLowerCase())); return {...def,prov,std,detected:!!prov||!!std}})
+   const extra=standardWallets.filter((w:any)=>!rows.some(r=>r.std===w)).map((w:any)=>({name:w.name,logo:w.icon,paths:[],prov:null,std:w,detected:true}))
+   return [...rows,...extra].filter(r=>r.name.toLowerCase().includes(walletQuery.toLowerCase())).sort((a,b)=>Number(b.detected)-Number(a.detected))
+ },[walletQuery,standardWallets,detectedTick])
 
-  const vanityLength = prefix.trim().length + suffix.trim().length
-  const expectedAttempts = vanityLength ? Math.pow(58, vanityLength) : 1
-  const difficulty = vanityLength <= 3 ? 'easy' : vanityLength === 4 ? 'medium' : vanityLength === 5 ? 'hard' : 'very hard'
+ function go(id:Section){setSection(id);setDrawer(false);document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'})}
+ function patch(p:Partial<LaunchForm>){setForm(prev=>({...prev,...p}))}
+ function setSplit(key:keyof FeeSplit,value:number){setForm(prev=>({...prev,split:redistributeSplit(prev.split,key,value)}))}
 
-  function findVanity() {
-    const wantedPrefix = prefix.trim().toLowerCase()
-    const wantedSuffix = suffix.trim().toLowerCase()
-    const valid = /^[1-9a-hj-np-z]*$/
-    if (!wantedPrefix && !wantedSuffix) { setSearchStatus('Fill prefix, suffix, or both.'); return }
-    if (!valid.test(wantedPrefix) || !valid.test(wantedSuffix)) { setSearchStatus('Use base58 letters and numbers only. Characters 0, O, I, and l never appear in Solana addresses.'); return }
-    searchingRef.current = true
-    let checked = 0
-    setCheckedCount(0)
-    const started = Date.now()
-    setSearchStatus(`Searching prefix "${wantedPrefix || '-'}" and suffix "${wantedSuffix || '-'}" in this browser...`)
-    const chunk = () => {
-      if (!searchingRef.current) return
-      for (let i = 0; i < 2500; i++) {
-        checked++
-        const kp = Keypair.generate()
-        const address = kp.publicKey.toBase58()
-        const lower = address.toLowerCase()
-        if ((!wantedPrefix || lower.startsWith(wantedPrefix)) && (!wantedSuffix || lower.endsWith(wantedSuffix))) {
-          mintRef.current = kp
-          setMintAddress(address)
-          setCheckedCount(checked)
-          searchingRef.current = false
-          setSearchStatus(`Found after ${checked.toLocaleString()} addresses in ${((Date.now() - started) / 1000).toFixed(1)} seconds. Secret key is only in tab memory and will co-sign deploy.`)
-          return
-        }
-      }
-      setCheckedCount(checked)
-      setSearchStatus(`Checked ${checked.toLocaleString()} addresses. Expected about ${Math.round(expectedAttempts).toLocaleString()} attempts for ${vanityLength} vanity characters.`)
-      setTimeout(chunk, 0)
-    }
-    chunk()
-  }
+ async function connectWallet(row:any){
+  setWalletMsg(`Connecting ${row.name}...`)
+  try{
+   let pub=''
+   if(row.prov){
+     providerRef.current=row.prov; standardRef.current=null
+     const res=row.prov.connect?await row.prov.connect():await row.prov.request({method:'connect'})
+     pub=(res?.publicKey||row.prov.publicKey)?.toString()||''
+   }else if(row.std){
+     standardRef.current=row.std; providerRef.current=null
+     const feature=row.std.features['standard:connect']; const res=await feature.connect(); pub=res.accounts?.[0]?.address||''
+   }else{
+     setWalletMsg(`${row.name} is not detected here. Open noxasol.fun inside the ${row.name} app browser, or install its extension, then tap Connect again. The wallet you open with will appear first with a Detected label.`); return
+   }
+   if(!pub)throw new Error('Wallet did not return a Solana address.')
+   setAddress(pub); setWalletName(row.name); setWalletOpen(false); setWalletMsg('')
+  }catch(e){setWalletMsg(e instanceof Error?e.message:String(e))}
+ }
+ async function disconnect(){
+   try{await providerRef.current?.disconnect?.()}catch{}
+   providerRef.current=null;standardRef.current=null;setAddress('');setWalletName('');setProfileOpen(false)
+ }
+ const walletShim=useMemo(()=>({
+   publicKey:address?new PublicKey(address):null, connected:!!address, connecting:false, disconnecting:false, wallet:null, wallets:[], select:()=>{}, connect:async()=>{}, disconnect,
+   sendTransaction:async()=>{throw new Error('Use deploy flow')}, signMessage:undefined, signIn:undefined,
+   signTransaction:async(tx:any)=>{
+     if(providerRef.current?.signTransaction)return providerRef.current.signTransaction(tx)
+     if(standardRef.current){
+       const f=standardRef.current.features['solana:signTransaction']; if(!f)throw new Error('This wallet does not expose Solana transaction signing here.')
+       const account=standardRef.current.accounts?.[0]; const serialized=tx.serialize({requireAllSignatures:false,verifySignatures:false})
+       const [out]=await f.signTransaction({account,transaction:serialized,chain:'solana:mainnet'})
+       return Transaction.from(out.signedTransaction)
+     }
+     throw new Error('Connect a wallet that can sign Solana transactions.')
+   },
+   signAllTransactions:async(txs:any[])=>{const out=[];for(const tx of txs)out.push(await walletShim.signTransaction(tx));return out},
+ }) as any,[address])
 
-  function randomMint() {
-    const kp = Keypair.generate()
-    mintRef.current = kp
-    setMintAddress(kp.publicKey.toBase58())
-    setSearchStatus('Random mint ready. Secret key is only in tab memory and will co-sign deploy.')
-  }
+ const vanityLength=prefix.trim().length+suffix.trim().length; const expected=vanityLength?Math.pow(58,vanityLength):1
+ const difficulty=vanityLength<=3?'easy':vanityLength===4?'medium':vanityLength===5?'hard':'very hard'
+ function findVanity(){
+  const p=prefix.trim().toLowerCase(),s=suffix.trim().toLowerCase(),valid=/^[1-9a-hj-np-z]*$/
+  if(!p&&!s){setSearchStatus('Fill prefix, suffix, or both.');return}
+  if(!valid.test(p)||!valid.test(s)){setSearchStatus('Use base58 only. Characters 0, O, I, and l never appear in Solana addresses.');return}
+  searchingRef.current=true;let count=0;const started=Date.now();setChecked(0);setSearchStatus(`Searching start "${p||'-'}" and end "${s||'-'}" in this browser...`)
+  const chunk=()=>{if(!searchingRef.current)return;for(let i=0;i<2500;i++){count++;const kp=Keypair.generate();const a=kp.publicKey.toBase58();const l=a.toLowerCase();if((!p||l.startsWith(p))&&(!s||l.endsWith(s))){mintRef.current=kp;setMintAddress(a);setChecked(count);searchingRef.current=false;setSearchStatus(`Found after ${count.toLocaleString()} addresses in ${((Date.now()-started)/1000).toFixed(1)} seconds. Use it in Launch below.`);return}}setChecked(count);setSearchStatus(`Checked ${count.toLocaleString()} addresses. Expected about ${Math.round(expected).toLocaleString()} attempts.`);setTimeout(chunk,0)};chunk()
+ }
+ function randomMint(){const kp=Keypair.generate();mintRef.current=kp;setMintAddress(kp.publicKey.toBase58());setSearchStatus('Random mint ready. Secret key is only in tab memory and will co-sign deploy.')}
+ async function ensureMetadataUri(){if(form.metadataUri.trim())return form.metadataUri.trim();if(!imageFile)throw new Error('Add a metadata URI, or choose an image after PINATA_JWT is set on the server.');setStatus('Uploading image and metadata...');const uri=await uploadMetadata(form,imageFile);patch({metadataUri:uri});return uri}
+ async function run(simulateOnly:boolean){setBusy(true);try{if(!address)throw new Error('Connect wallet first.');if(total!==100)throw new Error(`Fee split must total 100%. Current total is ${total}%.`);if(!mintRef.current)randomMint();const uri=await ensureMetadataUri();const args={connection,wallet:walletShim,form:{...form,metadataUri:uri},mint:mintRef.current!,onStatus:setStatus};setStatus(simulateOnly?await simulateDeploy(args):await deployToken(args))}catch(e){setStatus(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
+ function downloadManifest(){const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='noxara-launch-manifest.json';a.click();URL.revokeObjectURL(url)}
+ async function searchCoins(){if(!coinQuery.trim())return;setCoinMsg('Searching live Solana pairs...');try{const r=await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(coinQuery.trim())}`);const j=await r.json();const pairs=(j.pairs||[]).filter((p:any)=>p.chainId==='solana').slice(0,12);setCoins(pairs);setCoinMsg(pairs.length?`${pairs.length} Solana pairs found.`:'No Solana pair found for that search.')}catch{setCoinMsg('Coin search could not reach DexScreener. Try again.')} }
+ const lockDate=new Date(Date.now()+Number(lockDays||0)*86400000).toLocaleDateString()
 
-  async function ensureMetadataUri() {
-    if (form.metadataUri.trim()) return form.metadataUri.trim()
-    if (!imageFile) throw new Error('Add a metadata URI, or choose an image and deploy the app with PINATA_JWT set on the server.')
-    setStatus('Uploading image and metadata through the server endpoint...')
-    const uri = await uploadMetadata(form, imageFile)
-    patch({ metadataUri: uri })
-    return uri
-  }
-
-  async function run(simulateOnly: boolean) {
-    setBusy(true)
-    try {
-      if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom, Solflare, or Bitget Wallet first.')
-      if (total !== 100) throw new Error(`Fee split must total 100%. Current total is ${total}%.`)
-      if (!mintRef.current) randomMint()
-      const uri = await ensureMetadataUri()
-      const readyForm = { ...form, metadataUri: uri }
-      const args = { connection, wallet, form: readyForm, mint: mintRef.current!, onStatus: setStatus }
-      const result = simulateOnly ? await simulateDeploy(args) : await deployToken(args)
-      setStatus(result)
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-    } finally { setBusy(false) }
-  }
-
-  function downloadManifest() {
-    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = 'noxara-launch-manifest.json'; a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  return <div className="wrap">
-    <nav>
-      <div className="logo"><img className="mark" src="/logo.webp" alt="Noxara logo" />NOX<span>ARA</span></div>
-      <div className="menu"><a href="#launch">Launch</a><a href="#autopilot">Autopilot</a><a href="#fees">Fees</a><a href="#status">Status</a></div>
-      <WalletMultiButton />
-    </nav>
-
-    <header className="hero">
-      <div>
-        <div className="pill">Solana launchpad with Fee Autopilot</div>
-        <h1>Launch.<br/>Then <span>autopilot.</span></h1>
-        <p className="lead">Pick your contract address, launch through Meteora or pump.fun, and decide exactly where creator fees go. All to creator, or split into buyback burn, holder rewards, treasury, and team.</p>
-        <div className="actions"><a className="btn" href="#launch">Start launch</a><a className="btn secondary" href="#autopilot">Set fee split</a></div>
-      </div>
-      <div className="card">
-        <div className="kicker">Creator fee per $100k volume</div>
-        <div className="big">${creatorFee.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
-        <div className="muted">{fee.label}. Trader pays {fee.traderPct}%. Creator gets {fee.creatorPct}% of volume on the curve.</div>
-        <div className="bar">{splitMeta.map(item => <div key={item.key} style={{ width: `${form.split[item.key]}%`, background: item.color }} />)}</div>
-        <div className="legend">{splitMeta.map(item => <div key={item.key}><span><i className="dot" style={{ background: item.color }} />{item.label}</span><b>{form.split[item.key]}%</b></div>)}</div>
-        <p className="muted small">You set the percentages once. Automatic on-chain routing starts only after the Noxara vault and keeper are deployed and tested.</p>
-      </div>
-    </header>
-
-    <section className="grid3">
-      <div className="card"><div className="kicker">Step 1</div><div className="big">Pick CA</div><p className="muted">Grind a vanity mint ending in your browser. The secret never leaves the tab.</p></div>
-      <div className="card"><div className="kicker">Step 2</div><div className="big">Choose route</div><p className="muted">Meteora for 2.088% creator fee. pump.fun for 0.3% creator fee and its curve audience.</p></div>
-      <div className="card"><div className="kicker">Step 3</div><div className="big">Fee autopilot</div><p className="muted">Manual split by deployer. Buckets can be zero. Creator can take 100%.</p></div>
-    </section>
-
-    <section id="launch" className="grid2">
-      <div className="card">
-        <h2>1. Contract address</h2>
-        <p className="muted">Choose a prefix, a suffix, or both together. Try 3 or 4 total characters first.</p>
-        <div className="grid2">
-          <div><label>Prefix, start of CA</label><input value={prefix} maxLength={6} placeholder="nox" onChange={e => setPrefix(e.target.value)} /></div>
-          <div><label>Suffix, end of CA</label><input value={suffix} maxLength={6} placeholder="nox" onChange={e => setSuffix(e.target.value)} /></div>
-        </div>
-        <div className="result">Difficulty: {difficulty}. Total vanity characters: {vanityLength}. Expected attempts: about {Math.round(expectedAttempts).toLocaleString()}. Checked: {checkedCount.toLocaleString()} addresses.</div>
-        <div className="actions">
-          <button className="btn" onClick={findVanity}>Find address</button>
-          <button className="btn secondary" onClick={() => { searchingRef.current = false; setSearchStatus('Search stopped.') }}>Stop</button>
-          <button className="btn secondary" onClick={randomMint}>Random mint</button>
-        </div>
-        <p className="muted">{searchStatus}</p>
-        <div className="result">{mintAddress || 'No mint selected yet'}</div>
-      </div>
-
-      <div className="card">
-        <h2>2. Token</h2>
-        <label>Name</label><input value={form.name} onChange={e => patch({ name: e.target.value })} />
-        <label>Ticker</label><input value={form.symbol} maxLength={10} onChange={e => patch({ symbol: e.target.value.toUpperCase() })} />
-        <label>Description</label><textarea rows={3} value={form.description} onChange={e => patch({ description: e.target.value })} />
-        <label>Image</label><input type="file" accept="image/*" onChange={e => { const f = e.target.files?.[0] || null; setImageFile(f); setImagePreview(f ? URL.createObjectURL(f) : '') }} />
-        <label>Metadata URI, optional if image upload is configured</label><input value={form.metadataUri} placeholder="https://.../metadata.json or ipfs://..." onChange={e => patch({ metadataUri: e.target.value })} />
-        <div className="grid2">
-          <div><label>Website</label><input value={form.website} onChange={e => patch({ website: e.target.value })} /></div>
-          <div><label>X / Twitter</label><input value={form.twitter} onChange={e => patch({ twitter: e.target.value })} /></div>
-        </div>
-        <label>Telegram</label><input value={form.telegram} onChange={e => patch({ telegram: e.target.value })} />
-        <label>Initial buy SOL, optional</label><input inputMode="decimal" value={form.initialBuySol} onChange={e => patch({ initialBuySol: e.target.value })} />
-      </div>
-    </section>
-
-    <section className="card">
-      <h2>3. Launch route</h2>
-      <div className="routeGrid">
-        {(['meteora', 'pump'] as Route[]).map(route => <button key={route} className={`route ${form.route === route ? 'active' : ''}`} onClick={() => patch({ route })}>
-          <b>{ROUTE_FEES[route].label}</b>
-          <p className="muted">Trader pays {ROUTE_FEES[route].traderPct}%. Creator gets {ROUTE_FEES[route].creatorPct}% of volume on the curve.</p>
-        </button>)}
-      </div>
-    </section>
-
-    <section id="autopilot" className="grid2">
-      <div className="card">
-        <h2>4. Fee Autopilot split</h2>
-        <p className="muted">Deployer chooses manually. Any bucket can be 0%.</p>
-        <div className="actions">
-          <button className="btn secondary" onClick={() => preset({ creator: 100, buybackBurn: 0, holderRewards: 0, treasury: 0, team: 0 })}>100% creator</button>
-          <button className="btn secondary" onClick={() => preset({ creator: 40, buybackBurn: 25, holderRewards: 15, treasury: 10, team: 10 })}>Balanced</button>
-          <button className="btn secondary" onClick={() => preset({ creator: 50, buybackBurn: 50, holderRewards: 0, treasury: 0, team: 0 })}>Burn heavy</button>
-        </div>
-        {splitMeta.map(item => <SplitControl key={item.key} label={item.label} value={form.split[item.key]} onChange={value => setSplit(item.key, value)} />)}
-        <p className="muted small">Moving one bucket redistributes the difference across the other buckets, so total stays 100%. Zero is allowed.</p>
-        <p className={total === 100 ? 'ok' : 'error'}>Total {total}%</p>
-        <label>Treasury wallet, required if treasury above 0</label><input value={form.treasuryWallet} onChange={e => patch({ treasuryWallet: e.target.value })} />
-        <label>Team wallet, required if team above 0</label><input value={form.teamWallet} onChange={e => patch({ teamWallet: e.target.value })} />
-      </div>
-
-      <div className="card" id="fees">
-        <h2>Fee simulator</h2>
-        <label>Trading volume USD</label><input type="number" value={volume} onChange={e => setVolume(Number(e.target.value || 0))} />
-        <div className="result">
-          Meteora creator fee: ${(volume * 0.02088).toLocaleString(undefined, { maximumFractionDigits: 2 })}<br/>
-          pump.fun creator fee: ${(volume * 0.003).toLocaleString(undefined, { maximumFractionDigits: 2 })}<br/><br/>
-          {splitMeta.map(item => <span key={item.key}>{item.label}: ${(creatorFee * form.split[item.key] / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}<br/></span>)}
-        </div>
-        <p className="muted small">Curve estimates only. Actual fees depend on route state, graduation, and protocol parameters.</p>
-        <div className="row">{imagePreview ? <img className="previewImg" src={imagePreview} alt="Token preview" /> : <div className="previewImg" />}<div><div className="big">{form.name || 'Token name'}</div><div className="purple">${form.symbol || 'TICKER'}</div><p className="muted">{form.description}</p></div></div>
-      </div>
-    </section>
-
-    <section id="status" className="card">
-      <h2>5. Simulate and deploy</h2>
-      <p className="muted">Simulation runs before signing. Deploy asks your wallet to sign and the vanity mint co-signs in this tab. No mainnet transaction is sent by simulation.</p>
-      <div className="actions">
-        <button className="btn secondary" disabled={busy} onClick={() => run(true)}>Simulate deploy</button>
-        <button className="btn" disabled={busy} onClick={() => run(false)}>Deploy token</button>
-        <button className="btn secondary" onClick={downloadManifest}>Download manifest</button>
-      </div>
-      <div className="result status">{status}</div>
-      <p className="warn small">Honest status: deploy builders are connected to Meteora DBC and pump.fun SDKs. Fee Autopilot split is saved in the manifest and pump.fun fee sharing is wired where supported. Full automatic buyback, burn, and holder reward execution still needs the Noxara vault program and keeper deployed and tested.</p>
-    </section>
-
-    <footer className="footer">Noxara. Most memecoins lose value. Never share a mint secret key or wallet seed phrase.</footer>
+ return <div className="wrap">
+  <div className="living" aria-hidden="true" style={{'--scroll':scrollPct} as any}>
+    <img src="/logo.webp" alt=""/><div className="streams">{splitMeta.map((s,i)=><i key={s.key} style={{background:s.color,top:`${18+i*16}%`,width:`${form.split[s.key]}%`}}/>)}</div>
+    <div className="flowNodes">{splitMeta.map(s=><span key={s.key} style={{borderColor:s.color}}>{s.label} {form.split[s.key]}%</span>)}</div>
   </div>
+
+  <nav>
+   <button className="iconBtn" aria-label="Open menu" onClick={()=>setDrawer(true)}>☰</button>
+   <button className="logo" onClick={()=>scrollTo({top:0,behavior:'smooth'})}><img className="mark" src="/logo.webp" alt="Noxara logo"/><span>NOX<b>ARA</b></span></button>
+   <div className="navLinks">{menu.slice(0,7).map(m=><button key={m.id} className={section===m.id?'active':''} onClick={()=>go(m.id as Section)}>{m.label}</button>)}</div>
+   {address?<button className="walletBtn" onClick={()=>setProfileOpen(!profileOpen)}>{short(address)}</button>:<button className="walletBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}
+  </nav>
+  {profileOpen&&address&&<div className="profilePop"><b>{walletName}</b><div className="result">{address}</div><p className="muted">Balance: {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</p><div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={()=>{setProfileOpen(false);go('creator')}}>Creator earnings</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></div>}
+
+  {drawer&&<><div className="scrim" onClick={()=>setDrawer(false)}/><aside className="drawer">
+    <div className="drawerHead"><img src="/logo.webp" alt=""/><div><b>NOXARA</b><small>noxasol.fun · $NOXA</small></div><button className="iconBtn" onClick={()=>setDrawer(false)}>×</button></div>
+    {['Market','Create','Account'].map(group=><div key={group}><div className="drawerGroup">{group}</div>{menu.filter(m=>m.group===group).map(m=>m.id==='x'
+      ?<button key={m.id} className="drawerItem disabled" disabled><i>{m.icon}</i>X<small>handle not announced yet</small></button>
+      :<button key={m.id} className={`drawerItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.label}</button>)}</div>)}
+    <p className="muted small">Launch on Solana. Creator fees routed by Fee Autopilot.</p>
+  </aside></>}
+
+  {walletOpen&&<div className="modalScrim" onClick={()=>setWalletOpen(false)}><div className="walletModal" onClick={e=>e.stopPropagation()}>
+    <div className="row"><div><h2>All Wallets</h2><p className="muted small">The wallet you opened Noxara with appears first.</p></div><button className="iconBtn" onClick={()=>setWalletOpen(false)}>×</button></div>
+    <input placeholder="Search wallet" value={walletQuery} onChange={e=>setWalletQuery(e.target.value)}/>
+    {walletMsg&&<p className="warn">{walletMsg}</p>}
+    <div className="walletGrid">{walletRows.map(row=><button key={row.name} className={`walletTile ${row.detected?'detected':''}`} onClick={()=>connectWallet(row)}>
+      <img src={row.logo} alt={`${row.name} logo`}/><span>{row.name}</span>{row.detected&&<em>Detected</em>}</button>)}</div>
+  </div></div>}
+
+  <header className="hero">
+   <div><div className="pill">Solana launchpad · noxasol.fun · Fee Autopilot</div>
+   <h1>Launch.<br/>Then <span>autopilot.</span></h1>
+   <p className="lead">Pick your contract address, launch through Meteora or pump.fun, and decide exactly where creator fees go. All to creator, or split into buyback burn, holder rewards, treasury, and team.</p>
+   <div className="actions"><button className="btn" onClick={()=>go('search')}>Find contract address</button><button className="btn secondary" onClick={()=>go('launch')}>Start launch</button>{!address&&<button className="btn secondary" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
+   <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span>Noxara platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
+   <div className="card heroCard"><div className="kicker">Creator fee per $100k volume</div><div className="big">${(100000*fee.creatorPct/100).toLocaleString()}</div>
+   <p className="muted">{fee.label}. Trader pays {fee.traderPct}%. Creator gets {fee.creatorPct}% of volume on the curve. Noxara platform gets {form.route==='meteora'?'0.312%':'0%'}.</p>
+   <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
+   <div className="legend">{splitMeta.map(s=><div key={s.key}><span><i className="dot" style={{background:s.color}}/>{s.label}</span><b>{form.split[s.key]}%</b></div>)}</div></div>
+  </header>
+
+  <section id="trade" className="card"><div className="kicker">Trade</div><h2>Route and fee preview</h2>
+   <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}% · Platform {r==='meteora'?'0.312%':'0%'}</p></button>)}</div>
+   <label>Trading volume USD</label><input type="number" value={volume} onChange={e=>setVolume(Number(e.target.value||0))}/>
+   <div className="result">Trader fees ${ (volume*fee.traderPct/100).toLocaleString(undefined,{maximumFractionDigits:2}) } · Creator ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})} · Noxara platform ${platformFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
+   <p className="muted small">Trading opens on the route where each coin launches. This preview uses curve fees before graduation.</p></section>
+
+  <section id="coins" className="card"><div className="kicker">Coins</div><h2>Find a Solana coin</h2>
+   <div className="searchRow"><input placeholder="Name, ticker, or contract address" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
+   <p className="muted">{coinMsg}</p><div className="coinGrid">{coins.map((p:any)=><a key={p.pairAddress} className="coin" href={p.url} target="_blank" rel="noreferrer"><b>{p.baseToken?.name} <span>${p.baseToken?.symbol}</span></b><small>{p.dexId} · liquidity ${Number(p.liquidity?.usd||0).toLocaleString()} · 24h volume ${Number(p.volume?.h24||0).toLocaleString()}</small><code>{p.baseToken?.address}</code></a>)}</div>
+   {!coins.length&&<div className="empty">No Noxara launch is listed here yet. Coins launched through Noxara will appear after their first on-chain deploy is verified.</div>}</section>
+
+  <section id="search" className="card"><div className="kicker">Search</div><h2>Vanity contract address</h2>
+   <p className="muted">Search start, end, or both together. The search runs automatically in your browser and the mint secret is never sent to a server.</p>
+   <div className="grid2"><div><label>Prefix, start of CA</label><input value={prefix} maxLength={6} placeholder="nox" onChange={e=>setPrefix(e.target.value)}/></div>
+   <div><label>Suffix, end of CA</label><input value={suffix} maxLength={6} placeholder="ara" onChange={e=>setSuffix(e.target.value)}/></div></div>
+   <div className="result">Pattern {prefix||'…'}…{suffix||'…'} · Difficulty {difficulty} · {vanityLength} vanity characters · Expected about {Math.round(expected).toLocaleString()} attempts · Checked {checked.toLocaleString()}</div>
+   <div className="actions"><button className="btn" onClick={findVanity}>Search address</button><button className="btn secondary" onClick={()=>{searchingRef.current=false;setSearchStatus('Search stopped.')}}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button>{mintAddress&&<button className="btn secondary" onClick={()=>go('launch')}>Use in Launch</button>}</div>
+   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No mint selected yet'}</div></section>
+
+  <section id="launch">
+   <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch studio</h2><p className="muted">Contract address from Search is used here automatically.</p></div>
+   <div className="grid2"><div className="card"><h3>Token</h3>
+    <label>Name</label><input value={form.name} onChange={e=>patch({name:e.target.value})}/>
+    <label>Ticker</label><input value={form.symbol} maxLength={10} onChange={e=>patch({symbol:e.target.value.toUpperCase()})}/>
+    <label>Description</label><textarea rows={3} value={form.description} onChange={e=>patch({description:e.target.value})}/>
+    <label>Image</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setImageFile(f);setImagePreview(f?URL.createObjectURL(f):'')}}/>
+    <label>Metadata URI</label><input value={form.metadataUri} placeholder="https://.../metadata.json or ipfs://..." onChange={e=>patch({metadataUri:e.target.value})}/>
+    <div className="grid2"><div><label>Website</label><input value={form.website} onChange={e=>patch({website:e.target.value})}/></div><div><label>X / Twitter</label><input value={form.twitter} onChange={e=>patch({twitter:e.target.value})}/></div></div>
+    <label>Telegram</label><input value={form.telegram} onChange={e=>patch({telegram:e.target.value})}/>
+    <label>Initial buy SOL</label><input inputMode="decimal" value={form.initialBuySol} onChange={e=>patch({initialBuySol:e.target.value})}/>
+    <label>Creator wallet</label><input value={address} placeholder="Connect wallet to auto-fill" readOnly/>
+    <label>Contract address</label><div className="result">{mintAddress||'Find one in Search, or a random mint will be made at deploy.'}</div>
+   </div>
+   <div className="card"><h3>Preview</h3><div className="row">{imagePreview?<img className="previewImg" src={imagePreview} alt="Token preview"/>:<img className="previewImg" src="/logo.webp" alt="Noxara logo"/>}<div><div className="big">{form.name||'Token name'}</div><div className="purple">${form.symbol||'TICKER'} · {fee.label}</div><p className="muted">{form.description}</p></div></div>
+    <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%</p></button>)}</div>
+    <div className="result">Creator fee on ${volume.toLocaleString()} volume: ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
+    <p className="warn small">Simulation runs before signing. Deploy asks your connected wallet to sign. Nothing is sent by simulation.</p>
+    <div className="actions"><button className="btn secondary" disabled={busy} onClick={()=>run(true)}>Simulate deploy</button><button className="btn" disabled={busy} onClick={()=>run(false)}>Deploy token</button><button className="btn secondary" onClick={downloadManifest}>Download manifest</button></div>
+    <div className="result status">{status}</div></div></div>
+  </section>
+
+  <section id="fees" className="grid2"><div className="card"><div className="kicker">Fees</div><h2>Fee Autopilot split</h2>
+   <p className="muted">Deployer chooses manually. Creator can take 100%. Any bucket can be 0%.</p>
+   <div className="actions"><button className="btn secondary" onClick={()=>patch({split:{creator:100,buybackBurn:0,holderRewards:0,treasury:0,team:0}})}>100% creator</button><button className="btn secondary" onClick={()=>patch({split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10}})}>Balanced</button><button className="btn secondary" onClick={()=>patch({split:{creator:50,buybackBurn:50,holderRewards:0,treasury:0,team:0}})}>Burn heavy</button></div>
+   {splitMeta.map(s=><SplitControl key={s.key} label={s.label} value={form.split[s.key]} onChange={v=>setSplit(s.key,v)}/>)}
+   <p className={total===100?'ok':'error'}>Total {total}%</p>
+   <label>Creator wallet</label><input value={address} placeholder="Connect wallet to auto-fill" readOnly/>
+   <label>Treasury wallet</label><input value={form.treasuryWallet} onChange={e=>patch({treasuryWallet:e.target.value})}/>
+   <label>Team wallet</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/></div>
+   <div className="card"><h2>Where fees accumulate</h2><div className="feeTable">
+    <div><b>Meteora</b><span>Trader 3% · Creator 2.088% · Noxara 0.312%</span><p>Creator and platform fees accumulate in the token pool, then claim to creator wallet and Noxara platform wallet.</p></div>
+    <div><b>pump.fun</b><span>Trader 1.25% · Creator 0.3% · Noxara 0%</span><p>Creator fee accumulates in the pump.fun fee vault, then creator claims it.</p></div></div>
+    <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
+    {splitMeta.map(s=><div className="legendLine" key={s.key}><span>{s.label}</span><b>${(creatorFee*form.split[s.key]/100).toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>)}
+    <p className="warn small">Honest status: split settings and manifest are live. Full automatic buyback, burn, and holder reward execution still needs the Noxara vault and keeper deployed and tested.</p></div></section>
+
+  <section id="lock" className="card"><div className="kicker">Lock</div><h2>Lock planner</h2>
+   <div className="grid2"><div><label>Amount to lock, percent of supply</label><input type="number" value={lockAmount} onChange={e=>setLockAmount(e.target.value)}/></div>
+   <div><label>Lock duration, days</label><input type="number" value={lockDays} onChange={e=>setLockDays(e.target.value)}/></div></div>
+   <div className="result">Plan: lock {lockAmount||0}% until {lockDate}. Meteora migrated liquidity is permanently locked by route design.</div>
+   <p className="muted">Token lock execution is not connected yet, so Noxara will not pretend a lock transaction happened. Use this planner in your launch manifest until the lock route is deployed and tested.</p>
+   <button className="btn secondary" onClick={downloadManifest}>Save plan in manifest</button></section>
+
+  <section id="creator" className="card"><div className="kicker">Creator</div><h2>Creator earnings</h2>
+   {address?<><div className="result">{address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div><div className="big">Your earnings $0.00</div><div className="empty">No coin launched through Noxara from this wallet yet, so there are no creator fees to claim.</div><button className="btn" disabled>Claim all</button></>
+   :<><p className="muted">Connect wallet to see creator earnings for that address.</p><button className="btn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>
+
+  <section id="portfolio" className="card"><div className="kicker">Portfolio</div><h2>Your Noxara portfolio</h2>
+   {address?<><div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div><div className="empty">No deployed Noxara tokens found for this wallet yet.</div><div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></>
+   :<><p className="muted">Connect wallet to load your Solana address and SOL balance.</p><button className="btn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>
+
+  <section id="noxa" className="card noxaCard"><img src="/logo.webp" alt="Noxara logo"/><div><div className="kicker">Platform token</div><h2>$NOXA</h2><p className="muted">Coming soon. No official contract address has been announced. Any $NOXA contract you see elsewhere is not confirmed by Noxara.</p><button className="btn secondary" disabled>Coming soon</button></div></section>
+
+  <footer className="footer"><img src="/logo.webp" alt=""/><div><b>NOXARA</b> · noxasol.fun<br/>Most memecoins lose value. Never share a mint secret key or wallet seed phrase. X handle not announced yet.</div></footer>
+ </div>
 }

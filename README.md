@@ -1,6 +1,6 @@
 # Noxara
 
-Noxara is a Solana launchpad app. Creators pick a vanity mint address, launch through Meteora DBC or pump.fun, and set a manual Fee Autopilot split for creator fees.
+Noxara is a Solana launchpad app for noxasol.fun. Platform token ticker is $NOXA, coming soon with no official contract address announced. Creators pick a vanity mint address, launch through Meteora DBC or pump.fun, and set a manual Fee Autopilot split for creator fees.
 
 Buckets are creator, buyback burn, holder rewards, treasury, and team. Any bucket can be 0%. Creator can take 100%.
 
@@ -21,7 +21,7 @@ npm run test:builders
 
 ## Wallet and vanity CA
 
-Wallet connect uses Solana wallet adapter with Phantom and Solflare adapters.
+Wallet connect uses an All Wallets modal with local wallet logos, search, detected wallet first, injected providers, and Wallet Standard wallets. Phantom, Solflare, Bitget Wallet, TokenPocket, Ave.ai, Backpack, OKX Wallet, Trust Wallet, Coinbase Wallet, MetaMask, and more are listed. Real approval inside each wallet app still needs device testing.
 
 Vanity search runs in the browser. Prefix, suffix, or prefix plus suffix are supported. The UI shows difficulty, expected attempts using a simple 58 to the power of total vanity characters estimate, and checked address count. The mint keypair is kept only in tab memory, never displayed, never sent to a server, and co-signs deploy.
 
@@ -53,7 +53,7 @@ Exact config parameters in `src/lib/deploy.ts`:
 - Liquidity distribution after graduation: creator permanent locked 96%, partner permanent locked 4%, unlocked creator 0%, unlocked partner 0%.
 - Locked vesting all zero.
 - Activation type slot.
-- Fee claimer is `VITE_NOXARA_FEE_CLAIMER` if set, otherwise the connected deployer for a self launch.
+- Fee claimer is `VITE_NOXARA_FEE_CLAIMER` if set, otherwise Ahmad platform fee wallet on Solana, not a token CA: `HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE`.
 - Leftover receiver is the connected deployer.
 - Optional first buy uses `firstBuyParam.buyAmount` in lamports and `minimumAmountOut: 1`. This is a first buy in the same pool creation transaction. Review slippage policy before production marketing.
 
