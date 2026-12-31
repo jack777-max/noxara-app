@@ -116,7 +116,7 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
   }
 
   const configKeypair = Keypair.generate()
-  const feeClaimer = optionalPublicKey(import.meta.env.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || payer
+  const feeClaimer = optionalPublicKey(import.meta.env.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey('AfGwcsEV4d8Qe1GwHQntt7YszW76miJvyD2ECzNLxtvp')
   const curveConfig = meteoraCurveConfig()
   const { createConfigTx, createPoolWithFirstBuyTx } = await client.partner.createConfigAndPoolWithFirstBuy({
     payer,
