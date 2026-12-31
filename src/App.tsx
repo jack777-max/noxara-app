@@ -136,7 +136,7 @@ export default function App() {
   async function run(simulateOnly: boolean) {
     setBusy(true)
     try {
-      if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom or Solflare first.')
+      if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom, Solflare, or Bitget Wallet first.')
       if (total !== 100) throw new Error(`Fee split must total 100%. Current total is ${total}%.`)
       if (!mintRef.current) randomMint()
       const uri = await ensureMetadataUri()

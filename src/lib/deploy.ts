@@ -31,7 +31,7 @@ function optionalPublicKey(value: string | undefined, label: string) {
 
 function validate(args: DeployArgs) {
   const { wallet, form } = args
-  if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom or Solflare first.')
+  if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom, Solflare, or Bitget Wallet first.')
   if (!form.name.trim() || !form.symbol.trim()) throw new Error('Token name and ticker are required.')
   if (!form.metadataUri.trim()) throw new Error('Metadata URI is required before deploy.')
   const buy = Number(form.initialBuySol || 0)
