@@ -7,7 +7,7 @@ import { deployToken, simulateDeploy } from './lib/deploy'
 import { uploadMetadata } from './lib/metadata'
 import { redistributeSplit } from './lib/split'
 import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSigner'
-import { gpuVanitySearch, warmGpu } from './lib/vanityGpu'
+import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
 
 type Section = 'trade'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'noxa'
 const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
@@ -56,8 +56,9 @@ export default function App(){
  const providerRef=useRef<any>(null); const standardRef=useRef<any>(null)
  const [mintAddress,setMintAddress]=useState(''); const [prefix,setPrefix]=useState(''); const [suffix,setSuffix]=useState(''); const [checked,setChecked]=useState(0); const [searching,setSearching]=useState(false); const [speed,setSpeed]=useState(0)
  const [searchStatus,setSearchStatus]=useState('Ready. Mint secret stays only in this tab memory.')
+ const [engine,setEngine]=useState('GPU probing (WebGPU)...')
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
- const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [volume,setVolume]=useState(100000)
+ const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
  const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
  const [form,setForm]=useState<LaunchForm>({name:'',symbol:'',description:'',metadataUri:'',website:'',twitter:'',telegram:'',route:'meteora',initialBuySol:'0',split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10},treasuryWallet:'',teamWallet:''})
@@ -65,7 +66,7 @@ export default function App(){
  const platformFee=form.route==='meteora'?volume*0.00312:0
  const manifest=useMemo(()=>({app:'Noxara',domain:'noxasol.fun',route:form.route,mint:mintAddress||null,creatorWallet:address||null,token:{name:form.name,symbol:form.symbol.toUpperCase(),description:form.description,metadataUri:form.metadataUri},socials:{website:form.website,twitter:form.twitter,telegram:form.telegram},initialBuySol:Number(form.initialBuySol||0),routeFees:{traderPct:fee.traderPct,creatorPctOfVolume:fee.creatorPct,platformPctOfVolume:form.route==='meteora'?0.312:0},feeAutopilot:{mode:'manual split, automatic execution after vault keeper is live',split:form.split,treasuryWallet:form.treasuryWallet||null,teamWallet:form.teamWallet||null}}),[form,mintAddress,fee,address])
 
- useEffect(()=>{warmGpu()},[])
+ useEffect(()=>{probeGpu().then(r=>setEngine(r.available?`GPU ready (${r.label})`:`CPU fallback, ${r.label}`)).catch(()=>setEngine('CPU fallback, GPU probe failed'))},[])
  useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
  useEffect(()=>{if(!address){setBalance(null);return} connection.getBalance(new PublicKey(address)).then(v=>setBalance(v/1e9)).catch(()=>setBalance(null))},[address,connection])
 
@@ -128,32 +129,38 @@ export default function App(){
  function stopSearch(){gpuStopRef.current=true;stopWorkers();setSearching(false);setSpeed(0);setSearchStatus(`Search stopped after ${checked.toLocaleString()} addresses checked.`)}
  async function findVanity(){
   const p=prefix.trim().toLowerCase(),suf=suffix.trim().toLowerCase(),valid=/^[1-9a-km-z]*$/
-  if(!p&&!suf){setSearchStatus('Fill prefix, suffix, or both.');return}
+  if(!p&&!suf){setSearchStatus('Fill prefix, suffix, or both. Example suffix: burn.');return}
   if(!valid.test(p)||!valid.test(suf)){setSearchStatus('Use base58 only. Characters 0, O, I, and l never appear in Solana addresses.');return}
   stopWorkers(); gpuStopRef.current=false
   if(!p&&suf){
-   setChecked(0);setSpeed(0);setSearching(true)
+   setChecked(0);setSpeed(0);setSearching(true);setEngine('GPU (WebGPU), probing...')
    setSearchStatus('Starting GPU search. Matching ignores case, so the found address may show any capitalisation.')
    try{
-    const gpuResult=await gpuVanitySearch(suf,(c,sp)=>{setChecked(c);setSpeed(sp)},()=>gpuStopRef.current)
-    if(gpuResult){
-     setSearching(false)
+    const outcome=await gpuVanitySearch(suf,(c,sp)=>{setChecked(c);setSpeed(sp);setEngine('GPU running (WebGPU)')},()=>gpuStopRef.current)
+    if(outcome.kind==='found'){
+     const gpuResult=outcome.result
+     setSearching(false);setEngine(`GPU (WebGPU, ${outcome.adapterLabel})`)
      mintRef.current=signerFromScalar(gpuResult.address,gpuResult.scalar,gpuResult.noncePrefix)
      setMintAddress(gpuResult.address);setChecked(gpuResult.checked);setSpeed(gpuResult.speed)
      setSearchStatus(`Found with GPU after ${gpuResult.checked.toLocaleString()} addresses at ${gpuResult.speed.toLocaleString()} addresses/sec. Mint secret is only in this tab memory and will co-sign deploy. Use it in Launch below.`)
      return
     }
+    if(outcome.kind==='stopped'||gpuStopRef.current){setSearching(false);return}
+    startCpuSearch(p,suf,outcome.reason)
+    return
+   }catch(e:any){
     if(gpuStopRef.current){setSearching(false);return}
-    setSearchStatus('GPU search is not available in this browser, using parallel CPU workers instead.')
-   }catch{
-    if(gpuStopRef.current){setSearching(false);return}
-    setSearchStatus('GPU search failed in this browser, using parallel CPU workers instead.')
+    startCpuSearch(p,suf,`GPU search failed: ${e?.message||e}`)
+    return
    }
   }
+  startCpuSearch(p,suf,'GPU path is suffix only, prefix search uses CPU')
+ }
+ function startCpuSearch(p:string,suf:string,reason:string){
   const workerCount=Math.max(1,Math.min(8,navigator.hardwareConcurrency||4))
   const started=Date.now(); const perWorker=new Array(workerCount).fill(0)
-  setChecked(0);setSpeed(0);setSearching(true)
-  setSearchStatus(`Searching ${workerCount} workers in parallel. Matching ignores case, so the found address may show any capitalisation.`)
+  setChecked(0);setSpeed(0);setSearching(true);setEngine(`CPU fallback (${workerCount} workers), ${reason}`)
+  setSearchStatus(`Searching on CPU with ${workerCount} workers in parallel because ${reason}. Matching ignores case, so the found address may show any capitalisation.`)
   for(let i=0;i<workerCount;i++){
    const worker=new Worker(new URL('./lib/vanity.worker.ts',import.meta.url),{type:'module'})
    workersRef.current.push(worker)
@@ -171,7 +178,7 @@ export default function App(){
      mintRef.current=signerFromScalar(msg.address,new Uint8Array(msg.scalar),new Uint8Array(msg.noncePrefix))
      setMintAddress(msg.address);setChecked(total)
      setSpeed(Math.round(total/Math.max(0.001,(Date.now()-started)/1000)))
-     setSearchStatus(`Found in ${((Date.now()-started)/1000).toFixed(1)} seconds after ${total.toLocaleString()} addresses. Mint secret is only in this tab memory and will co-sign deploy. Use it in Launch below.`)
+     setSearchStatus(`Found on CPU in ${((Date.now()-started)/1000).toFixed(1)} seconds after ${total.toLocaleString()} addresses. Mint secret is only in this tab memory and will co-sign deploy. Use it in Launch below.`)
     }
    }
    worker.onerror=()=>{stopWorkers();setSearching(false);setSearchStatus('Search worker failed in this browser. Try Random mint, or a shorter pattern.')}
@@ -179,7 +186,7 @@ export default function App(){
   }
  }
  function randomMint(){const kp=Keypair.generate();mintRef.current=signerFromSeed(kp.publicKey.toBase58(),kp.secretKey.slice(0,32));setMintAddress(kp.publicKey.toBase58());setSearchStatus('Random mint ready. Secret key is only in tab memory and will co-sign deploy.')}
- async function ensureMetadataUri(){if(form.metadataUri.trim())return form.metadataUri.trim();if(!imageFile)throw new Error('Add a metadata URI, or choose an image after PINATA_JWT is set on the server.');setStatus('Uploading image and metadata...');const uri=await uploadMetadata(form,imageFile);patch({metadataUri:uri});return uri}
+ async function ensureMetadataUri(){if(form.metadataUri.trim())return form.metadataUri.trim();if(!imageFile)throw new Error('Add a metadata URI, or choose an image after PINATA_JWT is set on the server.');setStatus('Uploading image and metadata...');const uri=await uploadMetadata(form,imageFile,bannerFile);patch({metadataUri:uri});return uri}
  async function run(simulateOnly:boolean){setBusy(true);try{if(!address)throw new Error('Connect wallet first.');if(total!==100)throw new Error(`Fee split must total 100%. Current total is ${total}%.`);if(!mintRef.current)randomMint();const uri=await ensureMetadataUri();const args={connection,wallet:walletShim,form:{...form,metadataUri:uri},mint:mintRef.current!,onStatus:setStatus};setStatus(simulateOnly?await simulateDeploy(args):await deployToken(args))}catch(e){setStatus(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
  function downloadManifest(){const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='noxara-launch-manifest.json';a.click();URL.revokeObjectURL(url)}
  async function searchCoins(){if(!coinQuery.trim())return;setCoinMsg('Searching live Solana pairs...');try{const r=await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(coinQuery.trim())}`);const j=await r.json();const pairs=(j.pairs||[]).filter((p:any)=>p.chainId==='solana').slice(0,12);setCoins(pairs);setCoinMsg(pairs.length?`${pairs.length} Solana pairs found.`:'No Solana pair found for that search.')}catch{setCoinMsg('Coin search could not reach DexScreener. Try again.')} }
@@ -240,39 +247,59 @@ export default function App(){
 
   <section id="search" className="card"><div className="kicker">Search</div><h2>Vanity contract address</h2>
    <p className="muted">Search start, end, or both together. The search runs automatically in your browser and the mint secret is never sent to a server.</p>
-   <div className="grid2"><div><label>Prefix, start of CA (leave empty for any start)</label><input value={prefix} maxLength={6} placeholder="" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
-   <div><label>Suffix, end of CA (leave empty for any end)</label><input value={suffix} maxLength={6} placeholder="" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
-   <div className="result">Pattern {prefix.trim()||'…'}…{suffix.trim()||'…'} · Difficulty {difficulty} · {vanityLength} vanity characters · Expected about {Math.round(expected).toLocaleString()} attempts (case ignored) · Checked {checked.toLocaleString()}{searching||speed>0?` · Speed ${speed.toLocaleString()} addresses/sec · Estimated ${fmtEta(etaSeconds)}`:''}</div>
-   {vanityLength>=4&&<p className="warn">Honest estimate: {vanityLength} characters can take a while on a phone, even with parallel workers. 3 characters is usually found in seconds. Search keeps running until you press Stop, and the checked counter and speed above are live.</p>}
-   <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button>{mintAddress&&<button className="btn secondary" onClick={()=>go('launch')}>Use in Launch</button>}</div>
-   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No mint selected yet'}</div></section>
+   <div className="grid2"><div><label>Prefix, start of CA (leave empty for any start)</label><input value={prefix} maxLength={6} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
+   <div><label>Suffix, end of CA (leave empty for any end)</label><input value={suffix} maxLength={6} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
+   <div className="result">Pattern {prefix.trim()||'…'}…{suffix.trim()||'…'} · Difficulty {difficulty} · {vanityLength} vanity characters · Expected about {Math.round(expected).toLocaleString()} attempts (case ignored) · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · Speed ${speed.toLocaleString()} addresses/sec · Estimated ${fmtEta(etaSeconds)}`:''}</div>
+   {vanityLength>=4&&<p className="warn">Honest estimate from live speed: {vanityLength} characters on the engine above. GPU suffix search runs up to 6 characters when WebGPU is available, CPU fallback is much slower. 3 characters is usually found in seconds. Search keeps running until you press Stop, and the checked counter and speed above are live.</p>}
+   <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
+   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No mint selected yet'}</div>
+   {mintAddress&&!searching&&<div className="nextPanel"><div className="kicker">Step 2 of 2</div><h3>Contract address ready</h3><p className="muted">Tap Launch this CA, then choose venue and pair, fill name, ticker, logo, banner, description, and website. This CA stays selected in preview.</p><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
+  </section>
 
   <section id="launch">
-   <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch studio</h2><p className="muted">Contract address from Search is used here automatically.</p></div>
-   <div className="launchStack"><div className="card"><h3>Token</h3>
-    <label>Name</label><input value={form.name} placeholder="Token name" onChange={e=>patch({name:e.target.value})}/>
+   <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch studio</h2><p className="muted">Four steps. Venue, pair, details, then review and sign. Your contract address stays in preview.</p></div>
+   <div className="steps">{['Venue','Pair','Details','Review & Sign'].map((label,i)=><button key={label} className={`step ${launchStep===i+1?'active':''}`} onClick={()=>setLaunchStep(i+1)}><b>{i+1}</b> {label}</button>)}</div>
+   <div className="launchStack"><div className="card">
+    {launchStep===1&&<><h3>1. Choose venue</h3><p className="muted">Where the coin launches and where creator fees come from.</p>
+     <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}% · Noxara {r==='meteora'?'0.312%':'0%'}</p></button>)}</div>
+     <div className="actions"><button className="btn nextBtn" onClick={()=>setLaunchStep(2)}>Continue to Pair →</button></div></>}
+    {launchStep===2&&<><h3>2. Choose pair</h3><p className="muted">Quote asset traders buy with. SOL is live on both venues today.</p>
+     <div className="routeGrid">{['SOL','USDC','USDT'].map(q=><button key={q} disabled={q!=='SOL'} className={`route ${pair===q?'active':''}`} onClick={()=>setPair(q)}><b>{q}</b><p className="muted">{q==='SOL'?'Live pair for Meteora and pump.fun deploys':'Not live yet on Noxara deploy, shown so the choice is clear'}</p></button>)}</div>
+     <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(1)}>Back</button><button className="btn nextBtn" onClick={()=>{setLaunchStep(3);setTimeout(()=>document.getElementById('token-name')?.focus({preventScroll:true}),300)}}>Continue to Details →</button></div></>}
+    {launchStep===3&&<><h3>3. Token details</h3>
+    <label>Name</label><input id="token-name" value={form.name} placeholder="Token name" onChange={e=>patch({name:e.target.value})}/>
     <label>Ticker</label><input value={form.symbol} maxLength={10} placeholder="TICKER" onChange={e=>patch({symbol:e.target.value.toUpperCase()})}/>
-    <label>Image</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setImageFile(f);setImagePreview(f?URL.createObjectURL(f):'')}}/>
-    <p className="muted small">Metadata is created automatically from your image when you deploy.</p>
+    <label>Logo image</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setImageFile(f);setImagePreview(f?URL.createObjectURL(f):'')}}/>
+    <label>Banner image (optional)</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setBannerFile(f);setBannerPreview(f?URL.createObjectURL(f):'')}}/>
+    <p className="muted small">Metadata is created automatically from your logo and banner when you deploy.</p>
     <label>Description (optional)</label><textarea rows={2} value={form.description} placeholder="What is this token for?" onChange={e=>patch({description:e.target.value})}/>
-    <details className="advanced"><summary>Socials (optional)</summary>
     <label>Website</label><input value={form.website} placeholder="https://your-site.com" onChange={e=>patch({website:e.target.value})}/>
-    <label>X / Twitter</label><input value={form.twitter} placeholder="https://x.com/yourhandle" onChange={e=>patch({twitter:e.target.value})}/>
-    <label>Telegram</label><input value={form.telegram} placeholder="https://t.me/yourgroup" onChange={e=>patch({telegram:e.target.value})}/>
-    </details>
+    <label>X / Twitter (optional)</label><input value={form.twitter} placeholder="https://x.com/yourhandle" onChange={e=>patch({twitter:e.target.value})}/>
+    <label>Telegram (optional)</label><input value={form.telegram} placeholder="https://t.me/yourgroup" onChange={e=>patch({telegram:e.target.value})}/>
+    <label>First buy SOL</label><input inputMode="decimal" value={form.initialBuySol} onChange={e=>patch({initialBuySol:e.target.value})}/>
+    <h3>Fee Autopilot</h3><p className="muted">Deployer chooses the split manually. Creator can take 100%, any bucket can be 0%.</p>
+    {splitMeta.map(sm=><SplitControl key={sm.key} label={sm.label} value={form.split[sm.key]} onChange={v=>setSplit(sm.key,v)}/>)}
+    <p className={total===100?'ok':'error'}>Total {total}%</p>
+    <label>Treasury wallet (if treasury above 0%)</label><input value={form.treasuryWallet} onChange={e=>patch({treasuryWallet:e.target.value})}/>
+    <label>Team wallet (if team above 0%)</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/>
     <details className="advanced"><summary>Advanced</summary>
     <label>Metadata URI (only if you already have one)</label><input value={form.metadataUri} placeholder="Leave empty to create it from your image" onChange={e=>patch({metadataUri:e.target.value})}/>
     </details>
-    <label>Initial buy SOL</label><input inputMode="decimal" value={form.initialBuySol} onChange={e=>patch({initialBuySol:e.target.value})}/>
-    <label>Creator wallet</label><input value={address} placeholder="Connect wallet to auto-fill" readOnly/>
-    <label>Contract address</label><div className="result">{mintAddress||'Find one in Search, or a random mint will be made at deploy.'}</div>
+    <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(2)}>Back</button><button className="btn nextBtn" onClick={()=>setLaunchStep(4)}>Continue to Review →</button></div></>}
+    {launchStep===4&&<><h3>4. Review & sign</h3>
+     <div className="result">Venue {fee.label} · Pair {pair}<br/>Name {form.name||'(empty)'} · Ticker ${form.symbol||'(empty)'}<br/>First buy {form.initialBuySol||0} SOL · Creator wallet {address||'connect wallet first'}<br/>Fee Autopilot creator {form.split.creator}% · buyback burn {form.split.buybackBurn}% · holder rewards {form.split.holderRewards}% · treasury {form.split.treasury}% · team {form.split.team}%<br/>Trader fee {fee.traderPct}% · Creator {fee.creatorPct}% of volume · Noxara {form.route==='meteora'?'0.312%':'0%'} of volume</div>
+     <p className="warn small">Simulation runs before signing. Deploy asks your connected wallet to sign. Nothing is sent by simulation.</p>
+     <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(3)}>Back</button><button className="btn secondary" disabled={busy} onClick={()=>run(true)}>Simulate deploy</button><button className="btn nextBtn" disabled={busy} onClick={()=>run(false)}>Deploy token</button><button className="btn secondary" onClick={downloadManifest}>Download manifest</button></div>
+     <div className="result status">{status}</div></>}
    </div>
-   <div className="card"><h3>Preview</h3><div className="row">{imagePreview?<img className="previewImg" src={imagePreview} alt="Token preview"/>:<img className="previewImg" src="/logo.webp" alt="Noxara logo"/>}<div><div className="big">{form.name||'Token name'}</div><div className="purple">${form.symbol||'TICKER'} · {fee.label}</div><p className="muted">{form.description||'Your description will appear here.'}</p></div></div>
-    <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%</p></button>)}</div>
-    <div className="result">Creator fee on ${volume.toLocaleString()} volume: ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
-    <p className="warn small">Simulation runs before signing. Deploy asks your connected wallet to sign. Nothing is sent by simulation.</p>
-    <div className="actions"><button className="btn secondary" disabled={busy} onClick={()=>run(true)}>Simulate deploy</button><button className="btn" disabled={busy} onClick={()=>run(false)}>Deploy token</button><button className="btn secondary" onClick={downloadManifest}>Download manifest</button></div>
-    <div className="result status">{status}</div></div></div>
+   <div className="card previewCard"><h3>Preview</h3>
+    {bannerPreview&&<img className="bannerImg" src={bannerPreview} alt="Token banner preview"/>}
+    <div className="row">{imagePreview?<img className="previewImg" src={imagePreview} alt="Token preview"/>:<img className="previewImg" src="/logo.webp" alt="Noxara logo"/>}<div><div className="big">{form.name||'Token name'}</div><div className="purple">${form.symbol||'TICKER'} · {fee.label} · Pair {pair}</div><p className="muted">{form.description||'Your description will appear here.'}</p></div></div>
+    <label>Contract address</label><div className="result caPreview">{mintAddress?(()=>{const suf=suffix.trim();const pre=prefix.trim();const hlSuf=suf&&mintAddress.toLowerCase().endsWith(suf.toLowerCase());const hlPre=pre&&mintAddress.toLowerCase().startsWith(pre.toLowerCase());return <span>{hlPre?<mark>{mintAddress.slice(0,pre.length)}</mark>:null}{mintAddress.slice(hlPre?pre.length:0,hlSuf?mintAddress.length-suf.length:undefined)}{hlSuf?<mark>{mintAddress.slice(mintAddress.length-suf.length)}</mark>:null}</span>})():'No CA selected yet, find one in Search or a random mint is made at deploy.'}</div>
+    <div className="result">First buy {form.initialBuySol||0} SOL · Creator fee on ${volume.toLocaleString()} volume: ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
+    <div className="bar">{splitMeta.map(sm=><div key={sm.key} style={{width:`${form.split[sm.key]}%`,background:sm.color}}/>)}</div>
+    <p className="muted small">Fee Autopilot split shown above. Website {form.website||'(none)'}</p>
+   </div></div>
   </section>
 
   <section id="fees" className="grid2"><div className="card"><div className="kicker">Fees</div><h2>Fee Autopilot split</h2>

@@ -23,11 +23,25 @@ export default async function handler(req: Request) {
   if (!fileRes.ok || !fileData.IpfsHash) return json({ error: 'Pinata image upload failed.' }, 502)
 
   const imageUri = `https://gateway.pinata.cloud/ipfs/${fileData.IpfsHash}`
+  let bannerUri = ''
+  const banner = form.get('banner')
+  if (banner instanceof File && banner.size > 0) {
+    const pinBanner = new FormData()
+    pinBanner.append('file', banner)
+    pinBanner.append('pinataMetadata', JSON.stringify({ name: `noxara-banner-${Date.now()}-${banner.name}` }))
+    const bannerRes = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
+      method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: pinBanner,
+    })
+    const bannerData = await bannerRes.json().catch(() => ({}))
+    if (!bannerRes.ok || !bannerData.IpfsHash) return json({ error: 'Pinata banner upload failed.' }, 502)
+    bannerUri = `https://gateway.pinata.cloud/ipfs/${bannerData.IpfsHash}`
+  }
   const metadata = {
     name: String(form.get('name') || ''),
     symbol: String(form.get('symbol') || ''),
     description: String(form.get('description') || ''),
     image: imageUri,
+    ...(bannerUri ? { banner: bannerUri } : {}),
     website: String(form.get('website') || ''),
     twitter: String(form.get('twitter') || ''),
     telegram: String(form.get('telegram') || ''),

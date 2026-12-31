@@ -1,8 +1,9 @@
 import type { LaunchForm } from './types'
 
-export async function uploadMetadata(form: LaunchForm, image: File): Promise<string> {
+export async function uploadMetadata(form: LaunchForm, image: File, banner?: File | null): Promise<string> {
   const body = new FormData()
   body.append('image', image)
+  if (banner) body.append('banner', banner)
   body.append('name', form.name)
   body.append('symbol', form.symbol.toUpperCase())
   body.append('description', form.description)

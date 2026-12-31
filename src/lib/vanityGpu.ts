@@ -6,18 +6,21 @@ import { sha512 } from '@noble/hashes/sha2.js'
    and checks the suffix as pubkey integer mod 58^k without encoding.
    Secret scalar never leaves the tab. */
 
-const THREADS = 16384
-const BATCH = 32
+const THREADS_GPU = 32768
+const THREADS_SWIFTSHADER = 8192
+const BATCH = 16
+const DISPATCHES = 1
 const L_ORDER = 7237005577332262213973186563042994240857116359379907606001950938285454250989n
 const P_FIELD = (1n << 255n) - 19n
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 
 const SHADER = /* wgsl */ `
 struct Fe { l: array<u32, 16> }
-struct Params { suffixMod: u32, residueCount: u32, batch: u32, threads: u32, pow255Mod: u32, pad0: u32, pad1: u32, pad2: u32, residues: array<u32, 64> }
+struct Params { suffixModLo: u32, suffixModHi: u32, residueCount: u32, batch: u32, threads: u32, seq: u32, pad0: u32, pad1: u32, residues: array<vec2<u32>, 64>, filterResidues: array<u32, 8> }
 @group(0) @binding(0) var<storage, read_write> state: array<Fe>;
 @group(0) @binding(1) var<storage, read_write> found: array<atomic<u32>, 4>;
 @group(0) @binding(2) var<storage, read> params: Params;
+@group(0) @binding(3) var<storage, read_write> scratch: array<Fe>;
 
 fn pLimbs() -> Fe { var r: Fe; r.l[0]=0xffedu; for (var i=1u;i<15u;i++){r.l[i]=0xffffu;} r.l[15]=0x7fffu; return r; }
 
@@ -107,6 +110,18 @@ fn feInv(a: Fe) -> Fe {
 
 fn constFe(v: array<u32, 16>) -> Fe { var r: Fe; r.l = v; return r; }
 
+fn ge64(a: vec2<u32>, b: vec2<u32>) -> bool { return a.y > b.y || (a.y == b.y && a.x >= b.x); }
+fn sub64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
+  let borrow = select(0u, 1u, a.x < b.x);
+  return vec2<u32>(a.x - b.x, a.y - b.y - borrow);
+}
+// (2*a) mod m for a < m, m < 2^36 (58^6). No u64 in WGSL, so rem is vec2.
+fn dblMod(a: vec2<u32>, m: vec2<u32>) -> vec2<u32> {
+  var r = vec2<u32>(a.x << 1u, (a.y << 1u) | (a.x >> 31u));
+  if (ge64(r, m)) { r = sub64(r, m); }
+  return r;
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let tid = gid.x;
@@ -123,11 +138,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ymx = feSub(BY, BX);
   let ypx = feAdd(BY, BX);
 
-  var xs: array<Fe, 32>;
-  var ys: array<Fe, 32>;
-  var zs: array<Fe, 32>;
-  for (var i=0u;i<32u;i++) {
-    xs[i] = X; ys[i] = Y; zs[i] = Z;
+  let scratchBase = tid * __BATCH__u * 4u;
+  for (var i=0u;i<__BATCH__u;i++) {
+    scratch[scratchBase + i * 4u] = X; scratch[scratchBase + i * 4u + 1u] = Y; scratch[scratchBase + i * 4u + 2u] = Z;
     let A = feMul(feSub(Y, X), ymx);
     let B = feMul(feAdd(Y, X), ypx);
     let C = feMul(D2, feMul(T, BT));
@@ -138,31 +151,53 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   state[base] = X; state[base+1u] = Y; state[base+2u] = Z; state[base+3u] = T;
 
   // Montgomery batch inversion of zs
-  var pp: array<Fe, 32>;
   var acc = feOne();
-  for (var i=0u;i<32u;i++) { acc = feMul(acc, zs[i]); pp[i] = acc; }
+  for (var i=0u;i<__BATCH__u;i++) { acc = feMul(acc, scratch[scratchBase + i * 4u + 2u]); scratch[scratchBase + i * 4u + 3u] = acc; }
   var inv = feInv(acc);
-  for (var ii=0u;ii<32u;ii++) {
-    let i = 31u - ii;
+  for (var ii=0u;ii<__BATCH__u;ii++) {
+    let i = __BATCHM1__u - ii;
     var zInv: Fe;
-    if (i == 0u) { zInv = inv; } else { zInv = feMul(inv, pp[i-1u]); }
-    inv = feMul(inv, zs[i]);
-    let y = feMul(ys[i], zInv);
+    if (i == 0u) { zInv = inv; } else { zInv = feMul(inv, scratch[scratchBase + (i - 1u) * 4u + 3u]); }
+    inv = feMul(inv, scratch[scratchBase + i * 4u + 2u]);
+    let y = feMul(scratch[scratchBase + i * 4u + 1u], zInv);
     // Base58 encodes pubkey bytes big-endian. Horner over bytes 0..31
     // (byte 31 is the top byte of y, carrying the x sign bit).
-    let xAffine = feMul(xs[i], zInv);
-    var rem = 0u;
+    let xAffine = feMul(scratch[scratchBase + i * 4u], zInv);
+    // rem = pubkey integer mod 58^k, k up to 6 so rem needs 36 bits.
+    // Horner by bits: rem = rem*256 + byte, done as 8 doublings mod m.
+    let modM = vec2<u32>(params.suffixModLo, params.suffixModHi);
+    // Fast u32 filter first for 5-6 chars: mod 58^3 of last 3 chars.
+    // Only rare filter passes pay the 64-bit Horner below.
+    if (params.pad1 > 0u) {
+      var frem = 0u;
+      for (var bi=0u;bi<32u;bi++) {
+        let limb = y.l[bi / 2u];
+        var byteVal = select(limb & 0xffu, limb >> 8u, (bi & 1u) == 1u);
+        if (bi == 31u && (xAffine.l[0] & 1u) == 1u) { byteVal += 128u; }
+        frem = (frem * 256u + byteVal) % params.pad0;
+      }
+      var filterPass = false;
+      for (var r=0u;r<params.pad1;r++) { if (frem == params.filterResidues[r]) { filterPass = true; } }
+      if (!filterPass) { continue; }
+    }
+    var rem = vec2<u32>(0u, 0u);
     for (var bi=0u;bi<32u;bi++) {
-      let idx = bi;
-      let limb = y.l[idx / 2u];
-      var byteVal = select(limb & 0xffu, limb >> 8u, (idx & 1u) == 1u);
-      if (idx == 31u && (xAffine.l[0] & 1u) == 1u) { byteVal += 128u; }
-      rem = (rem * 256u + byteVal) % params.suffixMod;
+      let limb = y.l[bi / 2u];
+      var byteVal = select(limb & 0xffu, limb >> 8u, (bi & 1u) == 1u);
+      if (bi == 31u && (xAffine.l[0] & 1u) == 1u) { byteVal += 128u; }
+      for (var bit=0u;bit<8u;bit++) {
+        rem = dblMod(rem, modM);
+        if (((byteVal >> (7u - bit)) & 1u) == 1u) {
+          rem.x += 1u;
+          if (rem.x == 0u) { rem.y += 1u; }
+          if (ge64(rem, modM)) { rem = sub64(rem, modM); }
+        }
+      }
     }
     for (var r=0u;r<params.residueCount;r++) {
-      if (rem == params.residues[r]) {
+      if (rem.x == params.residues[r].x && rem.y == params.residues[r].y) {
         let prev = atomicCompareExchangeWeak(&found[0], 0u, 1u);
-        if (prev.exchanged) { atomicStore(&found[1], tid); atomicStore(&found[2], i); }
+        if (prev.exchanged) { atomicStore(&found[1], tid); atomicStore(&found[2], i); atomicStore(&found[3], params.seq); }
         return;
       }
     }
@@ -185,6 +220,8 @@ function shaderSource(): string {
     .replace('__BY__', limbsOf(BY))
     .replace('__BT__', limbsOf((BX * BY) % P_FIELD))
     .replace('__D2__', limbsOf((2n * D) % P_FIELD))
+    .replaceAll('__BATCHM1__', String(BATCH - 1))
+    .replaceAll('__BATCH__', String(BATCH))
 }
 
 function variants(pattern: string): number[] {
@@ -207,28 +244,48 @@ export interface GpuSearchResult {
   speed: number
 }
 
+export type GpuOutcome =
+  | { kind: 'found'; result: GpuSearchResult; adapterLabel: string }
+  | { kind: 'stopped' }
+  | { kind: 'unavailable'; reason: string }
+
 let cachedDevice: any = null
 let cachedPipeline: any = null
-async function getDeviceAndPipeline(): Promise<{ device: any; pipeline: any } | null> {
-  if (cachedDevice && cachedPipeline) return { device: cachedDevice, pipeline: cachedPipeline }
+let cachedAdapterLabel = 'WebGPU'
+let devicePromise: Promise<any> | null = null
+function getDeviceAndPipeline(): Promise<{ device: any; pipeline: any; adapterLabel: string } | { error: string }> {
+  if (!devicePromise) devicePromise = createDeviceAndPipeline()
+  return devicePromise
+}
+async function createDeviceAndPipeline(): Promise<{ device: any; pipeline: any; adapterLabel: string } | { error: string }> {
+  if (cachedDevice && cachedPipeline) return { device: cachedDevice, pipeline: cachedPipeline, adapterLabel: cachedAdapterLabel }
   const gpu = (navigator as any).gpu
-  if (!gpu) return null
-  const adapter = await gpu.requestAdapter()
-  if (!adapter) return null
-  const device = await adapter.requestDevice()
+  if (!gpu) return { error: 'this browser has no WebGPU (navigator.gpu missing)' }
+  let adapter: any
+  try { adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }) } catch (e: any) { return { error: `WebGPU adapter request failed: ${e?.message || e}` } }
+  if (!adapter) return { error: 'WebGPU present but no GPU adapter was returned' }
+  const info = adapter.info || {}
+  cachedAdapterLabel = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'WebGPU adapter'
+  let device: any
+  try { device = await adapter.requestDevice() } catch (e: any) { return { error: `WebGPU device request failed: ${e?.message || e}` } }
   device.addEventListener('uncapturederror', (e: any) => console.warn('WebGPU uncaptured', e.error?.message))
   const module = device.createShaderModule({ code: shaderSource() })
   const compilation = await module.getCompilationInfo()
-  for (const msg of compilation.messages) if (msg.type === 'error') console.warn('WGSL', msg.message, msg.lineNum)
+  for (const msg of compilation.messages) if (msg.type === 'error') { console.warn('WGSL', msg.message, msg.lineNum); return { error: `WebGPU shader compile failed: ${msg.message}` } }
   device.pushErrorScope('validation')
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   const validationError = await device.popErrorScope()
-  if (validationError) { console.warn('WebGPU validation', validationError.message); return null }
+  if (validationError) { console.warn('WebGPU validation', validationError.message); return { error: `WebGPU shader validation failed: ${validationError.message}` } }
   cachedDevice = device; cachedPipeline = pipeline
-  return { device, pipeline }
+  return { device, pipeline, adapterLabel: cachedAdapterLabel }
 }
 
 export function warmGpu(): void { void getDeviceAndPipeline().catch(() => null) }
+
+export async function probeGpu(): Promise<{ available: boolean; label: string }> {
+  const ready = await getDeviceAndPipeline().catch((e: any) => ({ error: String(e?.message || e) }))
+  return 'error' in ready ? { available: false, label: ready.error } : { available: true, label: ready.adapterLabel }
+}
 
 export async function gpuAvailable(): Promise<boolean> {
   try {
@@ -238,16 +295,17 @@ export async function gpuAvailable(): Promise<boolean> {
   } catch { return false }
 }
 
-/** Returns null when WebGPU is unavailable. onProgress(checked, speed). */
+/** Suffix up to 6 chars on GPU. Outcome says found, stopped, or why GPU is unavailable. */
 export async function gpuVanitySearch(
   suffix: string,
   onProgress: (checked: number, speed: number) => void,
   isStopped: () => boolean,
-): Promise<GpuSearchResult | null> {
-  if (suffix.length > 4) return null
-  const ready = await getDeviceAndPipeline()
-  if (!ready) return null
-  const { device, pipeline } = ready
+): Promise<GpuOutcome> {
+  if (suffix.length > 6) return { kind: 'unavailable', reason: 'GPU suffix path supports up to 6 characters' }
+  const ready = await getDeviceAndPipeline().catch((e: any) => ({ error: String(e?.message || e) }))
+  if ('error' in ready) return { kind: 'unavailable', reason: ready.error }
+  const { device, pipeline, adapterLabel } = ready
+  const THREADS = /swiftshader/i.test(adapterLabel) ? THREADS_SWIFTSHADER : THREADS_GPU
 
   const seed = new Uint8Array(32)
   crypto.getRandomValues(seed)
@@ -291,14 +349,24 @@ export async function gpuVanitySearch(
   device.queue.writeBuffer(stateBuf, 0, stateData)
   const foundBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST })
   const readBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
+  const scratchBuf = device.createBuffer({ size: THREADS * BATCH * 4 * 64, usage: GPUBufferUsage.STORAGE })
 
   const residues = variants(suffix)
-  const paramsData = new Uint32Array(8 + 64)
-  paramsData[0] = Math.pow(58, suffix.length)
-  paramsData[1] = residues.length
-  paramsData[2] = BATCH
-  paramsData[3] = THREADS
-  residues.forEach((r, i) => { paramsData[8 + i] = r })
+  const suffixMod = Math.pow(58, suffix.length)
+  const paramsData = new Uint32Array(8 + 128 + 8)
+  paramsData[0] = suffixMod >>> 0
+  paramsData[1] = Math.floor(suffixMod / 4294967296)
+  paramsData[2] = residues.length
+  paramsData[3] = BATCH
+  paramsData[4] = THREADS
+  paramsData[5] = 0
+  residues.forEach((r, i) => { paramsData[8 + i * 2] = r >>> 0; paramsData[9 + i * 2] = Math.floor(r / 4294967296) })
+  if (suffix.length > 4) {
+    const filterResidues = variants(suffix.slice(-3))
+    paramsData[6] = Math.pow(58, 3)
+    paramsData[7] = filterResidues.length
+    filterResidues.forEach((r, i) => { paramsData[8 + 128 + i] = r })
+  }
   const paramsBuf = device.createBuffer({ size: paramsData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
   device.queue.writeBuffer(paramsBuf, 0, paramsData)
 
@@ -308,41 +376,54 @@ export async function gpuVanitySearch(
       { binding: 0, resource: { buffer: stateBuf } },
       { binding: 1, resource: { buffer: foundBuf } },
       { binding: 2, resource: { buffer: paramsBuf } },
+      { binding: 3, resource: { buffer: scratchBuf } },
     ],
   })
   const cleanup = () => { /* buffers are garbage collected; destroying them breaks device reuse in some drivers */ }
 
   const perDispatch = THREADS * BATCH
   let checked = 0
+  let dispatchesDone = 0
   const started = Date.now()
   for (;;) {
-    if (isStopped()) { cleanup(); return null }
+    if (isStopped()) { cleanup(); return { kind: 'stopped' } }
     device.queue.writeBuffer(foundBuf, 0, new Uint32Array(4))
-    const encoder = device.createCommandEncoder()
-    const pass = encoder.beginComputePass()
-    pass.setPipeline(pipeline)
-    pass.setBindGroup(0, bindGroup)
-    pass.dispatchWorkgroups(THREADS / 256)
-    pass.end()
-    encoder.copyBufferToBuffer(foundBuf, 0, readBuf, 0, 16)
-    device.queue.submit([encoder.finish()])
+    for (let seq = 0; seq < DISPATCHES; seq++) {
+      device.queue.writeBuffer(paramsBuf, 20, new Uint32Array([seq]))
+      const encoder = device.createCommandEncoder()
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, bindGroup)
+      pass.dispatchWorkgroups(THREADS / 256)
+      pass.end()
+      if (seq === DISPATCHES - 1) encoder.copyBufferToBuffer(foundBuf, 0, readBuf, 0, 16)
+      device.queue.submit([encoder.finish()])
+    }
     await readBuf.mapAsync(GPUMapMode.READ)
     const found = new Uint32Array(readBuf.getMappedRange().slice(0))
     readBuf.unmap()
-    checked += perDispatch
+    const groupDispatch = dispatchesDone
+    dispatchesDone += DISPATCHES
+    checked += perDispatch * DISPATCHES
     const elapsed = Math.max(0.001, (Date.now() - started) / 1000)
     onProgress(checked, Math.round(checked / elapsed))
     if (found[0] === 1) {
-      const offset = BigInt(checked - perDispatch + found[1] * BATCH + found[2])
+      // thread tid starts at tid*BATCH and advances BATCH per dispatch
+      const offset = BigInt(found[1] * BATCH + (groupDispatch + found[3]) * BATCH + found[2])
       const scalarValue = (a0 + offset) % L_ORDER
       const pub = ed25519.Point.BASE.multiply(scalarValue).toBytes()
       const { base58 } = await import('@scure/base')
       const address = base58.encode(pub)
+      if (!address.toLowerCase().endsWith(suffix)) {
+        console.warn('GPU candidate failed CPU suffix verify, continuing', address, suffix)
+        continue
+      }
       const scalar = new Uint8Array(32)
       let n = scalarValue
       for (let i = 0; i < 32; i++) { scalar[i] = Number(n & 255n); n >>= 8n }
       cleanup()
-      return { address, scalar, noncePrefix, checked, speed: Math.round(checked / elapsed) }
+      const foundChecked = (groupDispatch + found[3] + 1) * perDispatch
+      return { kind: 'found', adapterLabel, result: { address, scalar, noncePrefix, checked: foundChecked, speed: Math.round(checked / elapsed) } }
     }
   }
 }
