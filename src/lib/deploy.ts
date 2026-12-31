@@ -11,6 +11,7 @@ import {
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
 import type { LaunchForm } from './types'
+import { signerFromSeed, type MintSigner } from './mintSigner'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
 
@@ -18,11 +19,11 @@ export interface DeployArgs {
   connection: Connection
   wallet: WalletContextState
   form: LaunchForm
-  mint: Keypair
+  mint: MintSigner
   onStatus: (message: string) => void
 }
 
-interface PreparedTx { label: string; tx: Transaction; signers: Keypair[] }
+interface PreparedTx { label: string; tx: Transaction; signers: MintSigner[] }
 
 function optionalPublicKey(value: string | undefined, label: string) {
   if (!value?.trim()) return null
@@ -132,7 +133,7 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
     firstBuyParam,
   })
   return [
-    { label: `Meteora create Noxara config ${configKeypair.publicKey.toBase58()}`, tx: createConfigTx, signers: [configKeypair] },
+    { label: `Meteora create Noxara config ${configKeypair.publicKey.toBase58()}`, tx: createConfigTx, signers: [signerFromSeed(configKeypair.publicKey.toBase58(), configKeypair.secretKey.slice(0, 32))] },
     { label: 'Meteora create pool', tx: createPoolWithFirstBuyTx, signers: [mint] },
   ]
 }
@@ -204,7 +205,7 @@ async function prepare(args: DeployArgs, item: PreparedTx) {
   const latest = await args.connection.getLatestBlockhash('confirmed')
   item.tx.feePayer = payer
   item.tx.recentBlockhash = latest.blockhash
-  if (item.signers.length) item.tx.partialSign(...item.signers)
+  for (const signer of item.signers) item.tx.addSignature(signer.publicKey, Buffer.from(signer.sign(item.tx.serializeMessage())))
   return latest
 }
 

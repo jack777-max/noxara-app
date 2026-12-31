@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/lib/deploy.ts","./src/lib/metadata.ts","./src/lib/split.ts","./src/lib/types.ts"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/lib/deploy.ts","./src/lib/metadata.ts","./src/lib/mintSigner.ts","./src/lib/split.ts","./src/lib/types.ts","./src/lib/vanity.worker.ts","./src/lib/vanityGpu.ts"],"version":"5.9.3"}
