@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import BN from 'bn.js'
-import { parseDecimalToUnits, unitsToDecimal, percentAmount, formatAmountInput } from '../src/lib/trade.ts'
+import { parseDecimalToUnits, unitsToDecimal, percentAmount, formatAmountInput, pickBestQuote } from '../src/lib/trade.ts'
 assert.equal(parseDecimalToUnits('0.01',9).toString(),'10000000')
 assert.equal(parseDecimalToUnits('1,2',9).toString(),'1200000000')
 assert.equal(parseDecimalToUnits('10',6).toString(),'10000000')
@@ -15,4 +15,8 @@ assert.equal(percentAmount(0.005,100,0.01),0)
 assert.equal(percentAmount(1000000,25),250000)
 assert.equal(formatAmountInput(1.9900000001),'1.99')
 assert.equal(formatAmountInput(0),'0')
+const q=(route,out)=>({route,amountOut:new BN(out)})
+assert.equal(pickBestQuote([null,q('meteora','900'),q('jupiter','1200')]).route,'jupiter')
+assert.equal(pickBestQuote([q('pump','1500'),q('jupiter','1200')]).route,'pump')
+assert.equal(pickBestQuote([null,null]),null)
 console.log('trade tests passed')

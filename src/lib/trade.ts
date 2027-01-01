@@ -228,37 +228,45 @@ async function quoteMeteora(
   }
 }
 
-async function quoteJupiterUsdc(
+async function quoteJupiter(
   connection: Connection, mint: PublicKey, side: TradeSide,
-  amountText: string, slippagePct: number,
+  amountText: string, slippagePct: number, currency: TradeCurrency,
 ): Promise<TradeQuote> {
-  // Curve pools themselves are SOL quoted. USDC trades route through
-  // Jupiter, which hops USDC to SOL then into the pump or Meteora curve,
-  // so a brand new curve coin can still be bought with USDC when a route
-  // exists. No route means an honest error, never a dead button.
+  // Jupiter is the sell-all route: a curve quote can refuse a full sell
+  // when its SOL reserve is smaller than the payout, while Jupiter still
+  // routes the whole amount through the same curve or other liquidity.
+  // USDC trades also route through Jupiter into the SOL curve.
   const mintData = await mintInfo(connection, mint)
+  const currencyMint = currency === 'USDC' ? USDC_MINT : NATIVE_MINT
   const amountIn = side === 'buy'
-    ? parseDecimalToUnits(amountText, 6)
+    ? parseDecimalToUnits(amountText, currency === 'USDC' ? 6 : 9)
     : parseDecimalToUnits(amountText, mintData.decimals)
-  const inputMint = side === 'buy' ? USDC_MINT : mint
-  const outputMint = side === 'buy' ? mint : USDC_MINT
+  const inputMint = side === 'buy' ? currencyMint : mint
+  const outputMint = side === 'buy' ? mint : currencyMint
   const url = `${JUPITER}/quote?inputMint=${inputMint.toBase58()}&outputMint=${outputMint.toBase58()}&amount=${amountIn.toString()}&slippageBps=${Math.round(slippagePct * 100)}`
   let res: Response
   try { res = await fetch(url) } catch {
-    throw new Error('USDC quote could not reach Jupiter. Try again, or trade with SOL.')
+    throw new Error('Quote could not reach Jupiter. Try again in a moment.')
   }
   const j = await res.json().catch(() => null) as { outAmount?: string; otherAmountThreshold?: string; routePlan?: Array<{ swapInfo?: { label?: string } }> } | null
   if (!res.ok || !j?.outAmount) {
-    throw new Error('No USDC route found for this token yet. Trade with SOL, or try USDC again after more liquidity.')
+    throw new Error(`No Jupiter route found for this token in ${currency} yet. Try again after more liquidity.`)
   }
   const hops = (j.routePlan ?? []).map(r => r.swapInfo?.label).filter(Boolean).join(' then ')
   return {
-    route: 'jupiter', currency: 'USDC', side, mint: mint.toBase58(), amountIn,
+    route: 'jupiter', currency, side, mint: mint.toBase58(), amountIn,
     amountOut: new BN(j.outAmount),
     minimumAmountOut: new BN(j.otherAmountThreshold ?? j.outAmount),
     tokenDecimals: mintData.decimals, slippagePct,
-    detail: `Jupiter route${hops ? ` via ${hops}` : ''}. The curve itself is SOL quoted, Jupiter hops USDC through SOL for you.`,
+    detail: `Jupiter route${hops ? ` via ${hops}` : ''}. Sell all works here even when the curve reserve alone cannot pay the full amount.`,
   }
+}
+
+/** Best sell quote wins, so a 100 percent sell is never capped by the
+ *  curve reserve when Jupiter can route the whole amount. */
+export function pickBestQuote(quotes: Array<TradeQuote | null>): TradeQuote | null {
+  return quotes.filter((q): q is TradeQuote => !!q)
+    .sort((a, b) => b.amountOut.cmp(a.amountOut))[0] ?? null
 }
 
 export async function quoteTrade(
@@ -269,29 +277,26 @@ export async function quoteTrade(
     throw new Error('Slippage must be between 0 and 50 percent.')
   }
   const mint = parseMint(mintValue)
-  if (currency === 'USDC') return quoteJupiterUsdc(connection, mint, side, amountText, slippagePct)
-  const settled = await Promise.allSettled([
+  if (currency === 'USDC') return quoteJupiter(connection, mint, side, amountText, slippagePct, 'USDC')
+  const attempts: Array<Promise<TradeQuote | null>> = [
     quoteMeteora(connection, mint, side, amountText, slippagePct),
     quotePump(connection, mint, side, amountText, slippagePct),
-  ])
-  const meteora = settled[0].status === 'fulfilled' ? settled[0].value : null
-  const pump = settled[1].status === 'fulfilled' ? settled[1].value : null
-  if (!meteora && !pump) {
-    // A venue that found the token but failed quoting or reading (graduated,
-    // wrong quote mint, thin liquidity) must surface its real reason, not a
-    // misleading not found. Pure lookup misses fall through to not found.
-    const meaningful = settled
-      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-      .map(r => r.reason)
-      .find(reason => !/not found|No .*pool|no pump\.fun bonding curve/i.test(String(reason?.message ?? reason)))
-    if (meaningful) throw meaningful
-  }
+  ]
+  if (side === 'sell') attempts.push(quoteJupiter(connection, mint, side, amountText, slippagePct, 'SOL'))
+  const settled = await Promise.allSettled(attempts)
+  const quotes = settled.map(r => r.status === 'fulfilled' ? r.value : null)
+  const [meteora, pump] = quotes
   if (meteora && pump) {
     throw new Error('This mint was found on both Meteora DBC and pump.fun, so Noxara will not guess the venue.')
   }
-  const quote = meteora ?? pump
+  const quote = pickBestQuote(quotes)
   if (!quote) {
-    throw new Error('No Meteora DBC pool and no pump.fun bonding curve was found for that CA. Check the mint address.')
+    const meaningful = settled
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason)
+      .find(reason => !/not found|No .*pool|no pump\.fun bonding curve|No Jupiter route/i.test(String(reason?.message ?? reason)))
+    if (meaningful) throw meaningful
+    throw new Error('No Meteora DBC pool, pump.fun bonding curve, or Jupiter route was found for that CA. Check the mint address.')
   }
   return quote
 }
@@ -373,30 +378,32 @@ export interface TradeArgs {
   onStatus: (message: string) => void
 }
 
-async function executeJupiterUsdc(args: TradeArgs, wallet: PublicKey): Promise<string> {
-  const quote = await quoteTrade(args.connection, args.mintValue, args.side, args.amountText, args.slippagePct, 'USDC')
+async function executeJupiter(args: TradeArgs, wallet: PublicKey, quote: TradeQuote): Promise<string> {
   const outText = quote.side === 'buy'
     ? `${unitsToDecimal(quote.amountOut, quote.tokenDecimals)} tokens`
-    : `${unitsToDecimal(quote.amountOut, 6)} USDC`
+    : quote.currency === 'USDC'
+      ? `${unitsToDecimal(quote.amountOut, 6)} USDC`
+      : `${lamportsToSol(quote.amountOut)} SOL`
   args.onStatus(`Quote about ${outText} via Jupiter. Building transaction...`)
   const mint = new PublicKey(quote.mint)
-  const inputMint = quote.side === 'buy' ? USDC_MINT : mint
-  const outputMint = quote.side === 'buy' ? mint : USDC_MINT
+  const currencyMint = quote.currency === 'USDC' ? USDC_MINT : NATIVE_MINT
+  const inputMint = quote.side === 'buy' ? currencyMint : mint
+  const outputMint = quote.side === 'buy' ? mint : currencyMint
   const quoteRes = await fetch(`${JUPITER}/quote?inputMint=${inputMint.toBase58()}&outputMint=${outputMint.toBase58()}&amount=${quote.amountIn.toString()}&slippageBps=${Math.round(args.slippagePct * 100)}`)
   const quoteJson = await quoteRes.json().catch(() => null)
-  if (!quoteRes.ok || !quoteJson?.outAmount) throw new Error('No USDC route found for this token yet. Nothing was sent.')
+  if (!quoteRes.ok || !quoteJson?.outAmount) throw new Error('Jupiter route disappeared before signing. Nothing was sent, quote again.')
   const swapRes = await fetch(`${JUPITER}/swap`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ quoteResponse: quoteJson, userPublicKey: wallet.toBase58(), wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true }),
   })
   const swapJson = await swapRes.json().catch(() => null) as { swapTransaction?: string } | null
-  if (!swapRes.ok || !swapJson?.swapTransaction) throw new Error('Jupiter could not build the USDC swap. Nothing was sent.')
+  if (!swapRes.ok || !swapJson?.swapTransaction) throw new Error('Jupiter could not build the swap. Nothing was sent.')
   const tx = VersionedTransaction.deserialize(Buffer.from(swapJson.swapTransaction, 'base64'))
   const size = tx.serialize().length
   if (size > 1232) throw new Error('Swap transaction is too large to send in one piece. Nothing was sent.')
   const sim = await args.connection.simulateTransaction(tx)
   if (sim.value.err) {
-    throw new Error('Swap simulation did not pass, so nothing was sent. Check USDC and SOL balance for fees, quote again, then swap once more.')
+    throw new Error('Swap simulation did not pass, so nothing was sent. Check token and SOL balance for fees, quote again, then swap once more.')
   }
   args.onStatus('Simulation clean. Waiting for wallet signature...')
   const signed = await args.wallet.signTransaction!(tx as never)
@@ -404,20 +411,20 @@ async function executeJupiterUsdc(args: TradeArgs, wallet: PublicKey): Promise<s
   args.onStatus(`Swap sent ${signature}. Waiting confirmation...`)
   const latest = await args.connection.getLatestBlockhash('confirmed')
   await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
-  return `${quote.side === 'buy' ? 'Buy' : 'Sell'} confirmed via Jupiter USDC route.\nMint: ${quote.mint}\nExpected out: ${outText}\nSignature: ${signature}`
+  return `${quote.side === 'buy' ? 'Buy' : 'Sell'} confirmed via Jupiter route.\nMint: ${quote.mint}\nExpected out: ${outText}\nSignature: ${signature}`
 }
 
 /** Re-quotes on chain, simulates, and only then asks the wallet to sign. */
 export async function executeTrade(args: TradeArgs): Promise<string> {
   const wallet = args.wallet.publicKey
   if (!wallet || !args.wallet.signTransaction) throw new Error('Connect wallet first.')
-  if (args.currency === 'USDC') return executeJupiterUsdc(args, wallet)
   const gasBalance = await args.connection.getBalance(wallet, 'confirmed').catch(() => null)
   if (gasBalance !== null && gasBalance < 10_000) {
     throw new Error('This wallet holds almost no SOL to pay the trade transaction gas. Send a little SOL to this wallet first, then trade. Selling cannot pay its own gas from the sale proceeds.')
   }
   args.onStatus('Quoting on chain...')
-  const quote = await quoteTrade(args.connection, args.mintValue, args.side, args.amountText, args.slippagePct)
+  const quote = await quoteTrade(args.connection, args.mintValue, args.side, args.amountText, args.slippagePct, args.currency ?? 'SOL')
+  if (quote.route === 'jupiter') return executeJupiter(args, wallet, quote)
   const outText = quote.side === 'buy'
     ? `${unitsToDecimal(quote.amountOut, quote.tokenDecimals)} tokens`
     : `${lamportsToSol(quote.amountOut)} SOL`
