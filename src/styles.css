@@ -258,3 +258,26 @@ body::after{background:radial-gradient(520px 300px at 78% 12%,#5cc3ff30,transpar
 .venueTag{display:inline-block;font-size:10px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#9fdcff;border:1px solid #4e758b;border-radius:999px;padding:3px 9px;margin-bottom:8px;background:#5cc3ff1a}
 .vPump .venueTag{color:#dfe9f2}.vKey .venueTag{color:#ffffff}.vLock .venueTag{color:#7fd4ff}
 .venueCard b{display:block}
+
+/* Type scale, Hewn pattern. Big titles, small clear body, not busy */
+body{font-size:15px;line-height:1.55}
+h1{font-size:clamp(42px,11vw,76px);line-height:.98;letter-spacing:-.04em}
+h2{font-size:clamp(30px,8vw,42px);line-height:1.08;letter-spacing:-.035em}
+h3{font-size:20px;line-height:1.2;letter-spacing:-.02em}
+.lead{font-size:16px;line-height:1.55}
+p,.muted{font-size:14.5px;line-height:1.55}
+.kicker{font-size:11px;letter-spacing:.14em}
+.pill{font-size:12px}
+.btn{font-size:15px}
+label{font-size:11px}
+.small,small{font-size:12.5px}
+.venueCards p,.steps3 p,.ladder span{font-size:13.5px;line-height:1.5}
+.venueCards b,.steps3 b{font-size:18px}
+.ladder b{font-size:22px}
+.faqItem summary{font-size:16px}
+.faqItem p{font-size:14px}
+.coinCardName b{font-size:17px}
+.coinCardMc b{font-size:17px}
+.suffixFinder input{font-size:20px}
+.suffixFinder .btn{font-size:15px}
+.footer,.footerRisk{font-size:13px}
