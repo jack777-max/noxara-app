@@ -281,3 +281,39 @@ label{font-size:11px}
 .suffixFinder input{font-size:20px}
 .suffixFinder .btn{font-size:15px}
 .footer,.footerRisk{font-size:13px}
+
+/* Lower home, white silver like Hewn lower half, dark clear text, sol blue accent */
+.homeSections{position:relative;z-index:2;background:linear-gradient(180deg,#fbfdff,#edf3f7 55%,#e4edf3);color:#0b1c28;border:1px solid #d7e2ea;border-radius:30px;padding:30px 20px 24px;box-shadow:0 30px 80px #0009}
+.homeSections h2{color:#0b1c28}
+.homeSections .kicker{color:#0077cc;font-weight:900}
+.homeSections .muted{color:#43586a}
+.homeSections .ladder div,.homeSections .steps3 div{background:#ffffff;border:1px solid #d7e2ea;box-shadow:0 10px 28px #7d99ad22}
+.homeSections .ladder div:hover,.homeSections .steps3 div:hover,.homeSections .venueCards div:hover{border-color:#5cc3ff;box-shadow:0 14px 34px #5cc3ff33}
+.homeSections .ladder b{color:#0b1c28;text-shadow:none}
+.homeSections .ladder span,.homeSections .steps3 p,.homeSections .venueCards p{color:#43586a}
+.homeSections .steps3 i{background:linear-gradient(135deg,#5cc3ff,#0077cc);color:#fff;box-shadow:0 8px 20px #5cc3ff66}
+.homeSections .venueCard{border:1px solid #d7e2ea;box-shadow:0 10px 28px #7d99ad22;color:#0b1c28}
+.homeSections .vMeteora{background:linear-gradient(160deg,#e3f2fd,#ffffff)}
+.homeSections .vPump{background:linear-gradient(160deg,#eef4f8,#ffffff)}
+.homeSections .vKey{background:#ffffff}
+.homeSections .vLock{background:linear-gradient(160deg,#e8f4fc,#ffffff)}
+.homeSections .venueTag{color:#0077cc;border-color:#9fd4f5;background:#5cc3ff1f}
+.homeSections .coinCard{background:#ffffff;border:1px solid #d7e2ea;color:#0b1c28;box-shadow:0 12px 32px #7d99ad26}
+.homeSections .coinCard:hover,.homeSections .coinCard:active{border-color:#5cc3ff;box-shadow:0 16px 38px #5cc3ff40}
+.homeSections .coinCardName small,.homeSections .coinCardMc small{color:#5a7183}
+.homeSections .purple{color:#0077cc}
+.homeSections .coinCa{background:#eef4f8;border-color:#d7e2ea}
+.homeSections .coinCa code{color:#33475a}
+.homeSections .coinCa mark{background:linear-gradient(135deg,#5cc3ff,#0077cc);color:#fff}
+.homeSections .coinCa button{background:#ffffff;border-color:#9fd4f5;color:#0b1c28}
+.homeSections .coinCardStats div{background:#f2f7fa;border-color:#d7e2ea}
+.homeSections .coinCardStats span{color:#5a7183}
+.homeSections .trendFlat{color:#0b1c28}
+.homeSections .empty{color:#43586a}
+.homeSections .faqItem{background:#ffffff;border:1px solid #d7e2ea;box-shadow:0 8px 24px #7d99ad1f}
+.homeSections .faqItem:hover,.homeSections .faqItem[open]{border-color:#5cc3ff;box-shadow:0 12px 30px #5cc3ff33}
+.homeSections .faqItem summary{color:#0b1c28}
+.homeSections .faqItem summary::after{color:#0077cc}
+.homeSections .faqItem p{color:#43586a}
+.homeSections .homeCta{background:radial-gradient(360px 200px at 50% 0%,#5cc3ff55,transparent 70%),#071826;border-color:#1d4b66;color:#ffffff}
+.homeSections .homeCta h2{color:#ffffff}
