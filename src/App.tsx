@@ -33,8 +33,8 @@ const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
  {id:'portfolio',label:'Portfolio',icon:'▦',group:'Account'},{id:'platform',label:'Platform',icon:'%',group:'Account'},{id:'x',label:'X',icon:'𝕏',group:'Account'},
 ]
 const splitMeta: Array<{key:keyof FeeSplit;label:string;color:string}> = [
- {key:'creator',label:'Creator wallet',color:'#e9e6f4'},{key:'buybackBurn',label:'Buyback and burn',color:'#ff4ecd'},
- {key:'holderRewards',label:'Holder rewards',color:'#a79fc4'},{key:'treasury',label:'Treasury',color:'#9d5cff'},{key:'team',label:'Team',color:'#ffb020'},
+ {key:'creator',label:'Creator wallet',color:'#e9e6f4'},{key:'buybackBurn',label:'Buyback and burn',color:'#4ebeff'},
+ {key:'holderRewards',label:'Holder rewards',color:'#9eb7c5'},{key:'treasury',label:'Treasury',color:'#5cc3ff'},{key:'team',label:'Team',color:'#ffb020'},
 ]
 type WalletDef={name:string;logo:string;paths:string[][]}
 const walletDefs:WalletDef[]=[
