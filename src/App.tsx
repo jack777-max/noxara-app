@@ -15,6 +15,11 @@ import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSig
 import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
 import { humanizeRpcError } from './lib/rpc'
 import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
+import { buildCoinBoard, fetchBoardMarkets, type BoardCoin } from './lib/coinBoard'
+
+const BOARD_SEED: Array<Omit<BoardCoin,'market'>> = [
+ {mint:'6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump',name:'Post-Quantum SVM',symbol:'SOLJR',route:'pump',wallet:'BVoJN1meL3HxGskmGJwYBXFcfNZc64D27C6y1mm5W1og',deployedAt:null},
+]
 
 type Section = 'swap'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'noxa'|'token'
 const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
@@ -68,6 +73,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
+ const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState('')
  const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [usdcBalance,setUsdcBalance]=useState<number|null>(null); const [holding,setHolding]=useState<number|null>(null); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [quoteBusy,setQuoteBusy]=useState(false); const [quoteTick,setQuoteTick]=useState(0); const quoteSeqRef=useRef(0); const [tradeMsg,setTradeMsg]=useState('');
  const [swapMarket,setSwapMarket]=useState<TokenMarket|null>(null); const [swapMarketMsg,setSwapMarketMsg]=useState('')
  const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
@@ -105,6 +111,23 @@ export default function App(){
    },500)
    return ()=>{live=false;clearTimeout(timer)}
  },[section,tradeMint])
+
+ const boardCoins:BoardCoin[]=useMemo(()=>{
+   const byMint=new Map<string,Omit<BoardCoin,'market'>>()
+   for(const s of BOARD_SEED)byMint.set(s.mint,s)
+   for(const r of launches)byMint.set(r.mint,{mint:r.mint,name:r.name||'Token',symbol:r.symbol,route:r.route,wallet:r.wallet,deployedAt:r.deployedAt})
+   return [...byMint.values()].map(c=>({...c,market:boardMarkets.get(c.mint)??null}))
+ },[launches,boardMarkets])
+ const board=useMemo(()=>buildCoinBoard(boardCoins),[boardCoins])
+ useEffect(()=>{
+   if(section!=='coins')return
+   let live=true; setBoardMsg('Reading live market data from DexScreener...')
+   fetchBoardMarkets(boardCoins.map(c=>c.mint))
+     .then(m=>{if(!live)return;setBoardMarkets(m);setBoardMsg('')})
+     .catch(()=>{if(live)setBoardMsg('Live market data could not be read right now. Coins below still open, numbers fill in when DexScreener answers.')})
+   return ()=>{live=false}
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[section,launches])
 
  useEffect(()=>{probeGpu().then(r=>setEngine(r.available?`GPU ready (${r.label})`:`CPU fallback, ${r.label}`)).catch(()=>setEngine('CPU fallback, GPU probe failed'))},[])
  useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
@@ -278,6 +301,27 @@ export default function App(){
    }
    setTradeQuote(null)
  }
+ const boardCard=(c:BoardCoin)=>{
+   const m=c.market; const ch=m?.priceChange24hPct??null
+   const trend=ch===null||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'
+   return <div key={c.mint} className="coin">
+     <b>{m?.imageUrl&&<img className="coinLogo" src={m.imageUrl} alt=""/>}{c.name} <span>${c.symbol}</span></b>
+     <small>{c.route==='meteora'?'Meteora DBC':'pump.fun'} · deployer {short(c.wallet)}{m?.pairCreatedAt?` · ${new Date(m.pairCreatedAt).toLocaleDateString()}`:''}</small>
+     {m?<div className="coinStats">
+       <div><b className={trend}>{fmtUsd(m.priceUsd)}</b><span>Price</span></div>
+       <div><b className={trend}>{fmtUsd(m.marketCapUsd)}</b><span>Market cap</span></div>
+       <div><b className={trend}>{fmtUsd(m.volume24hUsd)}</b><span>24h volume</span></div>
+       <div><b className={trend}>{ch===null?'Not available yet':`${ch>0?'+':''}${ch.toFixed(2)}%`}</b><span>24h change{m.txns24h!==null?` · ${m.txns24h} trades`:''}</span></div>
+     </div>:<small>Market data not indexed on DexScreener yet.</small>}
+     <code>{c.mint}</code>
+     <div className="actions"><button className="btn" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:m?.imageUrl||''})}>Open coin</button>
+     <a className="btn secondary" href={m?.pairUrl||`https://dexscreener.com/solana/${c.mint}`} target="_blank" rel="noreferrer">DexScreener</a></div>
+   </div>
+ }
+ const boardSection=(title:string,coins:BoardCoin[],empty:string)=><>
+   <h3>{title}</h3>
+   {coins.length>0?<div className="coinGrid">{coins.map(boardCard)}</div>:<div className="empty">{empty}</div>}
+ </>
  const swapPanel=<div className="swapPanel"><h3>Swap · Buy / Sell</h3>
    <label>Token contract address (mint CA)</label>
    <input value={tradeMint} placeholder="Paste token CA" onChange={e=>{setTradeMint(e.target.value);setTradeQuote(null)}}/>
@@ -358,11 +402,12 @@ export default function App(){
 
 
   {section==='coins'&&<section id="coins" className="card"><div className="kicker">Coins</div><h2>Coins</h2>
-   <h3>Launched through Noxara</h3>
-   {launches.length>0?<div className="coinGrid">{launches.map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} <span>${r.symbol}</span></b><small>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · launched {new Date(r.deployedAt).toLocaleString()} · deployer {short(r.wallet)}</small><code>{r.mint}</code><div className="actions"><button className="btn" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Open coin</button><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a></div></div>)}</div>
-   :<div className="empty">No launch from this browser yet. Coins you deploy through Noxara appear here right after deploy confirms.</div>}
-   <h3>First test coin</h3>
-   <div className="coinGrid"><div className="coin"><b>Post-Quantum SVM <span>$SOLJR</span></b><small>pump.fun · deployed by Nas, verified on chain · first coin tested end to end with Noxara swap, chart, and claim</small><code>6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump</code><div className="actions"><button className="btn" onClick={()=>openToken('6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump',{name:'Post-Quantum SVM',symbol:'SOLJR',route:'pump',wallet:'BVoJN1meL3HxGskmGJwYBXFcfNZc64D27C6y1mm5W1og'})}>Open coin</button><a className="btn secondary" href="https://dexscreener.com/solana/9blf1jhyw2plpr19zk8mhekvohimoml2dl8mdzqwulfg" target="_blank" rel="noreferrer">DexScreener</a></div></div></div>
+   <p className="muted">Coins launched through Noxara, sorted like Pons and pump.fun. Numbers are live from DexScreener.</p>
+   {boardMsg&&<p className="muted">{boardMsg}</p>}
+   {board.king&&<><h3>King of the hill</h3><div className="coinGrid kingGrid">{boardCard(board.king)}</div></>}
+   {boardSection('New',board.newest,'No coin launched through Noxara yet.')}
+   {boardSection('Volume',board.volume,'No coin with 24h volume yet.')}
+   {boardSection('Active',board.active,'No coin with trades in the last 24h yet.')}
    <h3>Find a Solana coin</h3>
    <div className="searchRow"><input placeholder="Name, ticker, or contract address" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
    <p className="muted">{coinMsg}</p><div className="coinGrid">{coins.map((p:any)=><div key={p.pairAddress} className="coin"><b>{p.baseToken?.name} <span>${p.baseToken?.symbol}</span></b><small>{p.dexId} · liquidity ${Number(p.liquidity?.usd||0).toLocaleString()} · 24h volume ${Number(p.volume?.h24||0).toLocaleString()}</small><code>{p.baseToken?.address}</code><div className="actions"><button className="btn" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>Open coin · Swap</button><a className="btn secondary" href={p.url} target="_blank" rel="noreferrer">DexScreener</a></div></div>)}</div>
