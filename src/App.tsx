@@ -426,82 +426,6 @@ export default function App(){
    </div>
   </header>}
 
-  {section==='swap'&&<section id="swap" className="card"><div className="kicker">Swap</div><h2>Buy and sell</h2>
-   
-   {tradeMint.trim()&&<>{swapMarket&&<div className="row"><div><h3>{swapMarket.name} <span className="purple">${swapMarket.symbol}</span></h3><p className="muted">{swapMarket.dexId} · Price {fmtUsd(swapMarket.priceUsd)} · Market cap {fmtUsd(swapMarket.marketCapUsd)} · 24h volume {fmtUsd(swapMarket.volume24hUsd)}</p></div></div>}
-   {swapMarket?.pairAddress
-     ?<iframe key={swapMarket.pairAddress} className="chartFrame" title="DexScreener chart" src={chartEmbedUrl(swapMarket.pairAddress)} loading="lazy"/>
-     :swapMarketMsg&&<div className="empty">{swapMarketMsg}</div>}</>}
-   {swapPanel}</section>}
-
-
-
-  {section==='coins'&&<section id="coins" className="card"><div className="kicker">Coins</div><h2>Coins</h2>
-   
-   <div className="searchRow"><input placeholder="Search name, ticker, or CA" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
-   {coins.length>0?<div className="coinList">{coins.map((p:any)=>{const ch=Number(p.priceChange?.h24);return <button key={p.pairAddress} className="coinRow" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>
-     {p.info?.imageUrl?<img className="coinLogoBig" src={p.info.imageUrl} alt=""/>:<span className="coinLogoBig coinLogoFallback">{String(p.baseToken?.symbol||'?').slice(0,1)}</span>}
-     <span className="coinMain"><b>{p.baseToken?.name} <span className="purple">${p.baseToken?.symbol}</span></b><small>{p.dexId} · Vol {fmtUsd(Number(p.volume?.h24)||null)}</small></span>
-     <span className="coinNums"><b><small className="mcLabel">MC</small> {fmtUsd(Number(p.marketCap??p.fdv)||null)}</b><small className={!Number.isFinite(ch)||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'}>{Number.isFinite(ch)?`${ch>0?'+':''}${ch.toFixed(1)}%`:'—'}</small></span>
-   </button>})}</div>:<>
-   <div className="boardTabs">{boardTabs.map(t=><button key={t.id} className={`boardTab ${boardTab===t.id?'active':''}`} onClick={()=>setBoardTab(t.id)}>{t.label}</button>)}</div>
-   {boardMsg&&<p className="muted">{boardMsg}</p>}
-   {activeBoard.coins.length>0?<div className="coinList">{activeBoard.coins.map(boardCard)}</div>:<div className="empty">{activeBoard.empty}</div>}
-   </>}
-  </section>}
-
-  {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity CA</h2>
-   
-   <div className="grid2"><div><label>Prefix</label><input value={prefix} maxLength={4} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
-   <div><label>Suffix</label><input value={suffix} maxLength={4} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
-   <div className="result">{prefix.trim()||'…'}…{suffix.trim()||'…'} · {difficulty} · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · ${speed.toLocaleString()}/sec · ${fmtEta(etaSeconds)}`:''}</div>
-   <p className="warn">Max 4 characters.</p>
-   <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
-   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No CA yet'}</div>
-   {mintAddress&&!searching&&<div className="nextPanel"><h3>CA ready</h3><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
-  </section>}
-
-  {section==='launch'&&<section className="faq"><div className="kicker">FAQ</div><h2>Questions before you launch</h2>
-   {[
-    ['Which letters can I pick?','Prefix, suffix, or both, max 4 characters total so phones stay smooth. Solana addresses use base58, so 0, O, I, and l never appear. Case is ignored while searching.'],
-    ['Can someone take my CA?','Your found CA is not reserved on chain until you deploy it. Another person finding the exact same address is practically impossible, but only deploying locks it as your token.'],
-    ['Where is the key after launch?','The mint secret lives only in this tab memory and co-signs deploy. After launch you do not need it again. Your wallet controls creator fees and trading.'],
-    ['What if I close the tab?','Before deploy, closing the tab loses the found CA secret, so that exact CA cannot be launched. Search again for a new one. After deploy, the token is on chain and closing the tab changes nothing.'],
-    ['Which wallet do I need?','Open Noxara inside a Solana wallet app like Phantom, Solflare, Bitget, or TokenPocket. The detected wallet shows first. You sign deploy, claim, and trades in your own wallet.'],
-    ['How does Fee Autopilot work?','You set creator, buyback burn, holder rewards, treasury, and team percentages, total 100%. Live today, pump.fun treasury and team shares run through on chain fee sharing. Buyback burn, holder rewards, and Meteora splits are not live yet, so Noxara blocks those choices instead of pretending.'],
-    ['Which pairs can I launch with?','Meteora pairs SOL, USDC, and USDT. pump.fun pairs SOL and USDC. USDT on pump.fun is not available.'],
-   ].map(([q,a])=><details key={q} className="faqItem"><summary>{q}</summary><p>{a}</p></details>)}
-  </section>}
-
-  {section==='launch'&&<section className="homeSections">
-   <div className="kicker">Letters</div><h2>Four letters stay fast on a phone.</h2>
-   <p className="muted">Your browser digs through addresses. The mint secret never leaves this tab.</p>
-   <div className="ladder">
-    <div><b>…nox</b><span>3 letters · about 24k tries</span></div>
-    <div><b>…burn</b><span>4 letters · about 707k tries</span></div>
-    <div><b>nox…</b><span>prefix works too</span></div>
-    <div><b>no…xa</b><span>prefix plus suffix, max 4 total</span></div>
-   </div>
-   <div className="kicker sectionGap">How it works</div><h2>Letters in. Coin out. Fees set by you.</h2>
-   <div className="steps3">
-    <div><i>1</i><b>Pick</b><p>Find a CA ending or starting with your letters.</p></div>
-    <div><i>2</i><b>Design</b><p>Name, ticker, logo, venue, pair, fee split.</p></div>
-    <div><i>3</i><b>Launch</b><p>Simulation first, then your wallet signs.</p></div>
-   </div>
-   <div className="kicker sectionGap">Where it trades</div><h2>Two venues. One address that is yours.</h2>
-   <div className="venueCards">
-    <div className="venueCard vMeteora"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgM" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffffff"/><stop offset=".55" stopColor="#5cc3ff"/><stop offset="1" stopColor="#1b6fb8"/></linearGradient></defs><circle cx="82" cy="30" r="13" fill="url(#vgM)"/><ellipse cx="82" cy="30" rx="34" ry="10" fill="none" stroke="#5cc3ff" strokeWidth="3" transform="rotate(-18 82 30)"/><path d="M8 62 L52 34 M18 66 L58 40 M4 52 L44 30" stroke="#9fdcff" strokeWidth="4" strokeLinecap="round"/><circle cx="24" cy="14" r="3" fill="#dff4ff"/><circle cx="104" cy="58" r="2.5" fill="#dff4ff"/></svg><span className="venueTag">DBC curve</span><b>Meteora</b><p>Pair SOL, USDC, or USDT. Trader fee 3%, creator 2.088%.</p></div>
-    <div className="venueCard vPump"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgP" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#dfe9f2"/><stop offset=".6" stopColor="#8fd0ff"/><stop offset="1" stopColor="#2f8fe0"/></linearGradient></defs><path d="M8 64 C34 62 44 52 58 38 C74 22 88 14 110 10" fill="none" stroke="url(#vgP)" strokeWidth="6" strokeLinecap="round"/><path d="M96 6 L112 8 L106 22" fill="none" stroke="#ffffff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx="24" cy="58" r="5" fill="#ffffff"/><circle cx="58" cy="38" r="5" fill="#5cc3ff"/><circle cx="88" cy="18" r="5" fill="#dff4ff"/></svg><span className="venueTag">Bonding curve</span><b>pump.fun</b><p>Pair SOL or USDC. Trader fee 1.25%, creator 0.3%.</p></div>
-    <div className="venueCard vKey"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgK" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffffff"/><stop offset=".6" stopColor="#b9c9d6"/><stop offset="1" stopColor="#5cc3ff"/></linearGradient></defs><circle cx="38" cy="36" r="19" fill="none" stroke="url(#vgK)" strokeWidth="8"/><path d="M52 36 H108 M88 36 V52 M104 36 V58" stroke="url(#vgK)" strokeWidth="8" strokeLinecap="round"/><circle cx="38" cy="36" r="5" fill="#5cc3ff"/></svg><span className="venueTag">Browser only</span><b>Your key</b><p>Made in your browser, never sent to a server.</p></div>
-    <div className="venueCard vLock"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#eaf6ff"/><stop offset=".55" stopColor="#7fb6d9"/><stop offset="1" stopColor="#245f8f"/></linearGradient></defs><path d="M42 32 V24 a18 18 0 0 1 36 0 V32" fill="none" stroke="#9fdcff" strokeWidth="8" strokeLinecap="round"/><rect x="32" y="30" width="56" height="36" rx="9" fill="url(#vgL)"/><circle cx="60" cy="45" r="6" fill="#071218"/><path d="M60 49 V57" stroke="#071218" strokeWidth="5" strokeLinecap="round"/></svg><span className="venueTag">Meteora LP</span><b>Locked</b><p>Meteora LP locked for good at migration. Creator 96%, partner 4%.</p></div>
-   </div>
-   <div className="kicker sectionGap">Latest coins</div><h2>Fresh on Noxara</h2>
-   <div className="coinList">{board.newest.slice(0,4).map(boardCard)}</div>
-   <div className="homeCta"><h2>What should yours say?</h2>
-    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find my address</button><button className="btn secondary" onClick={()=>go('coins')}>See coins</button></div>
-   </div>
-  </section>}
-
   {section==='launch'&&<section id="launch">
    <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch</h2></div>
    <div className="steps">{['Venue','Pair','Details','Review & Sign'].map((label,i)=><button key={label} className={`step ${launchStep===i+1?'active':''}`} onClick={()=>setLaunchStep(i+1)}><b>{i+1}</b> {label}</button>)}</div>
@@ -550,6 +474,81 @@ export default function App(){
     <div className="bar">{splitMeta.map(sm=><div key={sm.key} style={{width:`${form.split[sm.key]}%`,background:sm.color}}/>)}</div>
     
    </div></div>
+  </section>}
+
+  {section==='swap'&&<section id="swap" className="card"><div className="kicker">Swap</div><h2>Buy and sell</h2>
+   
+   {tradeMint.trim()&&<>{swapMarket&&<div className="row"><div><h3>{swapMarket.name} <span className="purple">${swapMarket.symbol}</span></h3><p className="muted">{swapMarket.dexId} · Price {fmtUsd(swapMarket.priceUsd)} · Market cap {fmtUsd(swapMarket.marketCapUsd)} · 24h volume {fmtUsd(swapMarket.volume24hUsd)}</p></div></div>}
+   {swapMarket?.pairAddress
+     ?<iframe key={swapMarket.pairAddress} className="chartFrame" title="DexScreener chart" src={chartEmbedUrl(swapMarket.pairAddress)} loading="lazy"/>
+     :swapMarketMsg&&<div className="empty">{swapMarketMsg}</div>}</>}
+   {swapPanel}</section>}
+
+
+
+  {section==='coins'&&<section id="coins" className="card"><div className="kicker">Coins</div><h2>Coins</h2>
+   
+   <div className="searchRow"><input placeholder="Search name, ticker, or CA" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
+   {coins.length>0?<div className="coinList">{coins.map((p:any)=>{const ch=Number(p.priceChange?.h24);return <button key={p.pairAddress} className="coinRow" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>
+     {p.info?.imageUrl?<img className="coinLogoBig" src={p.info.imageUrl} alt=""/>:<span className="coinLogoBig coinLogoFallback">{String(p.baseToken?.symbol||'?').slice(0,1)}</span>}
+     <span className="coinMain"><b>{p.baseToken?.name} <span className="purple">${p.baseToken?.symbol}</span></b><small>{p.dexId} · Vol {fmtUsd(Number(p.volume?.h24)||null)}</small></span>
+     <span className="coinNums"><b><small className="mcLabel">MC</small> {fmtUsd(Number(p.marketCap??p.fdv)||null)}</b><small className={!Number.isFinite(ch)||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'}>{Number.isFinite(ch)?`${ch>0?'+':''}${ch.toFixed(1)}%`:'—'}</small></span>
+   </button>})}</div>:<>
+   <div className="boardTabs">{boardTabs.map(t=><button key={t.id} className={`boardTab ${boardTab===t.id?'active':''}`} onClick={()=>setBoardTab(t.id)}>{t.label}</button>)}</div>
+   {boardMsg&&<p className="muted">{boardMsg}</p>}
+   {activeBoard.coins.length>0?<div className="coinList">{activeBoard.coins.map(boardCard)}</div>:<div className="empty">{activeBoard.empty}</div>}
+   </>}
+  </section>}
+
+  {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity CA</h2>
+   
+   <div className="grid2"><div><label>Prefix</label><input value={prefix} maxLength={4} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
+   <div><label>Suffix</label><input value={suffix} maxLength={4} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
+   <div className="result">{prefix.trim()||'…'}…{suffix.trim()||'…'} · {difficulty} · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · ${speed.toLocaleString()}/sec · ${fmtEta(etaSeconds)}`:''}</div>
+   <p className="warn">Max 4 characters.</p>
+   <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
+   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No CA yet'}</div>
+   {mintAddress&&!searching&&<div className="nextPanel"><h3>CA ready</h3><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
+  </section>}
+
+  {section==='launch'&&<section className="homeSections">
+   <div className="kicker">Letters</div><h2>Four letters stay fast on a phone.</h2>
+   <p className="muted">Your browser digs through addresses. The mint secret never leaves this tab.</p>
+   <div className="ladder">
+    <div><b>…nox</b><span>3 letters · about 24k tries</span></div>
+    <div><b>…burn</b><span>4 letters · about 707k tries</span></div>
+    <div><b>nox…</b><span>prefix works too</span></div>
+    <div><b>no…xa</b><span>prefix plus suffix, max 4 total</span></div>
+   </div>
+   <div className="kicker sectionGap">How it works</div><h2>Letters in. Coin out. Fees set by you.</h2>
+   <div className="steps3">
+    <div><i>1</i><b>Pick</b><p>Find a CA ending or starting with your letters.</p></div>
+    <div><i>2</i><b>Design</b><p>Name, ticker, logo, venue, pair, fee split.</p></div>
+    <div><i>3</i><b>Launch</b><p>Simulation first, then your wallet signs.</p></div>
+   </div>
+   <div className="kicker sectionGap">Where it trades</div><h2>Two venues. One address that is yours.</h2>
+   <div className="venueCards">
+    <div className="venueCard vMeteora"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgM" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffffff"/><stop offset=".55" stopColor="#5cc3ff"/><stop offset="1" stopColor="#1b6fb8"/></linearGradient></defs><circle cx="82" cy="30" r="13" fill="url(#vgM)"/><ellipse cx="82" cy="30" rx="34" ry="10" fill="none" stroke="#5cc3ff" strokeWidth="3" transform="rotate(-18 82 30)"/><path d="M8 62 L52 34 M18 66 L58 40 M4 52 L44 30" stroke="#9fdcff" strokeWidth="4" strokeLinecap="round"/><circle cx="24" cy="14" r="3" fill="#dff4ff"/><circle cx="104" cy="58" r="2.5" fill="#dff4ff"/></svg><span className="venueTag">DBC curve</span><b>Meteora</b><p>Pair SOL, USDC, or USDT. Trader fee 3%, creator 2.088%.</p></div>
+    <div className="venueCard vPump"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgP" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#dfe9f2"/><stop offset=".6" stopColor="#8fd0ff"/><stop offset="1" stopColor="#2f8fe0"/></linearGradient></defs><path d="M8 64 C34 62 44 52 58 38 C74 22 88 14 110 10" fill="none" stroke="url(#vgP)" strokeWidth="6" strokeLinecap="round"/><path d="M96 6 L112 8 L106 22" fill="none" stroke="#ffffff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx="24" cy="58" r="5" fill="#ffffff"/><circle cx="58" cy="38" r="5" fill="#5cc3ff"/><circle cx="88" cy="18" r="5" fill="#dff4ff"/></svg><span className="venueTag">Bonding curve</span><b>pump.fun</b><p>Pair SOL or USDC. Trader fee 1.25%, creator 0.3%.</p></div>
+    <div className="venueCard vKey"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgK" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffffff"/><stop offset=".6" stopColor="#b9c9d6"/><stop offset="1" stopColor="#5cc3ff"/></linearGradient></defs><circle cx="38" cy="36" r="19" fill="none" stroke="url(#vgK)" strokeWidth="8"/><path d="M52 36 H108 M88 36 V52 M104 36 V58" stroke="url(#vgK)" strokeWidth="8" strokeLinecap="round"/><circle cx="38" cy="36" r="5" fill="#5cc3ff"/></svg><span className="venueTag">Browser only</span><b>Your key</b><p>Made in your browser, never sent to a server.</p></div>
+    <div className="venueCard vLock"><svg viewBox="0 0 120 72" aria-hidden="true"><defs><linearGradient id="vgL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#eaf6ff"/><stop offset=".55" stopColor="#7fb6d9"/><stop offset="1" stopColor="#245f8f"/></linearGradient></defs><path d="M42 32 V24 a18 18 0 0 1 36 0 V32" fill="none" stroke="#9fdcff" strokeWidth="8" strokeLinecap="round"/><rect x="32" y="30" width="56" height="36" rx="9" fill="url(#vgL)"/><circle cx="60" cy="45" r="6" fill="#071218"/><path d="M60 49 V57" stroke="#071218" strokeWidth="5" strokeLinecap="round"/></svg><span className="venueTag">Meteora LP</span><b>Locked</b><p>Meteora LP locked for good at migration. Creator 96%, partner 4%.</p></div>
+   </div>
+   <div className="kicker sectionGap">Latest coins</div><h2>Fresh on Noxara</h2>
+   <div className="coinList">{board.newest.slice(0,4).map(boardCard)}</div>
+  {section==='launch'&&<section className="faq"><div className="kicker">FAQ</div><h2>Questions before you launch</h2>
+   {[
+    ['Which letters can I pick?','Prefix, suffix, or both, max 4 characters total so phones stay smooth. Solana addresses use base58, so 0, O, I, and l never appear. Case is ignored while searching.'],
+    ['Can someone take my CA?','Your found CA is not reserved on chain until you deploy it. Another person finding the exact same address is practically impossible, but only deploying locks it as your token.'],
+    ['Where is the key after launch?','The mint secret lives only in this tab memory and co-signs deploy. After launch you do not need it again. Your wallet controls creator fees and trading.'],
+    ['What if I close the tab?','Before deploy, closing the tab loses the found CA secret, so that exact CA cannot be launched. Search again for a new one. After deploy, the token is on chain and closing the tab changes nothing.'],
+    ['Which wallet do I need?','Open Noxara inside a Solana wallet app like Phantom, Solflare, Bitget, or TokenPocket. The detected wallet shows first. You sign deploy, claim, and trades in your own wallet.'],
+    ['How does Fee Autopilot work?','You set creator, buyback burn, holder rewards, treasury, and team percentages, total 100%. Live today, pump.fun treasury and team shares run through on chain fee sharing. Buyback burn, holder rewards, and Meteora splits are not live yet, so Noxara blocks those choices instead of pretending.'],
+    ['Which pairs can I launch with?','Meteora pairs SOL, USDC, and USDT. pump.fun pairs SOL and USDC. USDT on pump.fun is not available.'],
+   ].map(([q,a])=><details key={q} className="faqItem"><summary>{q}</summary><p>{a}</p></details>)}
+  </section>}
+   <div className="homeCta"><h2>What should yours say?</h2>
+    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find my address</button><button className="btn secondary" onClick={()=>go('coins')}>See coins</button></div>
+   </div>
   </section>}
 
   {section==='fees'&&<section id="fees" className="grid2"><div className="card"><div className="kicker">Fees</div><h2>Fee Autopilot</h2>
