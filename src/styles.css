@@ -50,3 +50,28 @@ nav{z-index:40}.iconBtn{background:#17102c;color:#fff;border:1px solid var(--lin
 .bannerThumb{width:100%;max-height:150px;object-fit:cover;border-radius:14px;border:1px solid var(--line)}
 .groupNav{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}.groupBlock{border:1px solid var(--line);background:#0b0718;border-radius:18px;padding:12px}.groupItems{display:flex;flex-wrap:wrap;gap:8px}.groupItem{border:1px solid var(--line);background:#120c26;color:#fff;border-radius:999px;padding:9px 13px;cursor:pointer}.groupItem i{font-style:normal;margin-right:6px;color:var(--lime)}.groupItem.active{border-color:var(--lime);box-shadow:0 0 0 3px #b7ff2a22}.groupItem.disabled{opacity:.45;cursor:default}.chartFrame{width:100%;height:420px;border:1px solid var(--line);border-radius:18px;margin:12px 0;background:#080612}.swapPanel{border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px;background:#0b0718}
 @media(max-width:900px){.groupNav{grid-template-columns:1fr}.chartFrame{height:360px}}
+
+/* Silver chrome swap panel and stat cards, matching connect wallet */
+.swapPanel{background:linear-gradient(165deg,#17122b,#0b0718);border:1px solid #4a4270;box-shadow:inset 0 1px 0 #ffffff14}
+.swapPanel label{color:#c9c2e4}
+.swapPanel input{background:linear-gradient(135deg,#f6f4fb,#c9c3de 55%,#e9e6f4);color:#17122b;border:1px solid #cfc9e6;font-weight:700}
+.swapPanel input:focus{border-color:#e9e6f4;box-shadow:0 0 0 3px #cfc9e633}
+.swapPanel .route{background:linear-gradient(135deg,#2a2148,#17102c);border-color:#4a4270;color:#e9e6f4}
+.swapPanel .route.active{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border-color:#cfc9e6;box-shadow:0 0 0 3px #cfc9e633,inset 0 -3px 0 var(--lime)}
+.swapPanel .btn{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border:1px solid #cfc9e6}
+.swapPanel .btn.secondary{background:linear-gradient(135deg,#3a2f63,#211743);color:#f6f4fb;border-color:#5a4f8a}
+.swapPanel .result{background:#0d0919;border-color:#4a4270;color:#e9e6f4}
+.currencyRow{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px;color:#c9c2e4;font-size:13px}
+.currencyBtn{border:1px solid #5a4f8a;background:#17102c;color:#e9e6f4;border-radius:999px;padding:9px 18px;font-weight:900;cursor:pointer}
+.currencyBtn.active{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border-color:#cfc9e6;box-shadow:inset 0 -3px 0 var(--lime)}
+.currencyRow small{color:var(--muted)}
+#token .stats div{background:linear-gradient(160deg,#241b45,#120c26);border-color:#4a4270;box-shadow:inset 0 1px 0 #ffffff14}
+#token .stats b{color:#f6f4fb;text-shadow:0 1px 0 #000}
+#token .stats span{color:#c9c2e4}
+#token .actions .btn{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border:1px solid #cfc9e6}
+#token .actions .btn.secondary{background:linear-gradient(135deg,#3a2f63,#211743);color:#f6f4fb;border-color:#5a4f8a}
+#token .result{border-color:#4a4270}
+
+#token .stats b.trendUp,.trendUp{color:#149e5f}
+#token .stats b.trendDown,.trendDown{color:#ea3943}
+#token .stats b.trendFlat,.trendFlat{color:#f6f4fb}
