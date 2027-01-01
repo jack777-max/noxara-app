@@ -8,14 +8,12 @@ import {
   ComputeBudgetProgram, Connection, PublicKey, Transaction,
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
-import type { Route } from './types'
+import { PLATFORM_WALLET, type Route } from './types.ts'
+export { PLATFORM_WALLET }
 import { lamportsToSol, shareOf } from './claim.ts'
 import { findMeteoraPool } from './meteoraPool.ts'
 import { confirmSignature } from './rpc.ts'
 
-/** Noxara platform fee receiving wallet on Solana. This is a wallet that
- * receives platform fees, it is not a token contract address. */
-export const PLATFORM_WALLET = 'HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE'
 
 export interface PlatformCoin {
   mint: string
@@ -118,7 +116,7 @@ async function checkPumpPlatform(
     return {
       coin, sourceAccount: curveAddress.toBase58(),
       claimableLamports: new BN(0), claimableBaseUnits: new BN(0), error: null,
-      note: 'pump.fun route pays the platform 0% right now, so this coin adds nothing to platform earnings.',
+      note: 'No platform fee is waiting for this coin right now.',
     }
   }
   const configInfo = await connection.getAccountInfo(feeSharingConfigPda(mint), 'confirmed')
@@ -138,7 +136,7 @@ async function checkPumpPlatform(
     coin, sourceAccount: curveAddress.toBase58(),
     claimableLamports: shareOf(minimum.distributableFees, mine.shareBps),
     claimableBaseUnits: new BN(0), error: null,
-    note: `pump.fun fee sharing, platform share ${(mine.shareBps / 100).toFixed(2)}% of the waiting creator fee vault.`,
+    note: 'pump.fun fee sharing, platform fee waiting in the creator fee vault.',
   }
 }
 

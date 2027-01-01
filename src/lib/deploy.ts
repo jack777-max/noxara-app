@@ -10,7 +10,7 @@ import {
   Transaction, type TransactionInstruction,
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
-import type { LaunchForm } from './types.ts'
+import { PLATFORM_WALLET, type FeeSplit, type LaunchForm } from './types.ts'
 import { signerFromSeed, type MintSigner } from './mintSigner.ts'
 import { confirmSignature } from './rpc.ts'
 
@@ -183,7 +183,7 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
     })
     return tx
   }
-  const feeClaimer = optionalPublicKey(import.meta.env?.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey('HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE')
+  const feeClaimer = optionalPublicKey(import.meta.env?.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey(PLATFORM_WALLET)
   const curveConfig = meteoraCurveConfig()
   const { createConfigTx, createPoolWithFirstBuyTx } = await client.partner.createConfigAndPoolWithFirstBuy({
     payer,
@@ -208,6 +208,37 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
   ]
 }
 
+/** pump.fun fee sharing shareholders for a Noxara deploy, in basis points
+ * of the creator fee. The platform wallet takes 1000 bps (10% of the
+ * creator fee, 0.03% of volume); the deployer Fee Autopilot buckets share
+ * the remaining 9000 bps in their chosen proportions, so creator 100%
+ * keeps 9000 bps (0.27% of volume) and treasury or team buckets come out
+ * of that same deployer portion. */
+export function pumpFeeShareholders(args: {
+  split: FeeSplit
+  payer: PublicKey
+  treasuryWallet?: PublicKey | null
+  teamWallet?: PublicKey | null
+  vault?: PublicKey | null
+  unsupported?: number
+}): Array<{ address: PublicKey; shareBps: number }> {
+  const unsupported = args.unsupported ?? (args.split.buybackBurn + args.split.holderRewards)
+  const shareholders = [
+    { address: new PublicKey(PLATFORM_WALLET), shareBps: 1000 },
+    { address: args.payer, shareBps: args.split.creator * 90 },
+    ...(args.vault && unsupported > 0 ? [{ address: args.vault, shareBps: unsupported * 90 }] : []),
+    ...(args.split.treasury > 0 && args.treasuryWallet ? [{ address: args.treasuryWallet, shareBps: args.split.treasury * 90 }] : []),
+    ...(args.split.team > 0 && args.teamWallet ? [{ address: args.teamWallet, shareBps: args.split.team * 90 }] : []),
+  ].filter(item => item.shareBps > 0)
+  const merged = new Map<string, { address: PublicKey; shareBps: number }>()
+  for (const item of shareholders) {
+    const key = item.address.toBase58()
+    const old = merged.get(key)
+    merged.set(key, { address: item.address, shareBps: (old?.shareBps || 0) + item.shareBps })
+  }
+  return [...merged.values()]
+}
+
 async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx[]> {
   const { connection, form, mint } = args
   const buySol = parseSolAmount(form.initialBuySol)
@@ -221,23 +252,15 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
     throw new Error('Buyback burn and holder rewards are not live on pump.fun yet, their executor is still being built. Set those two buckets to 0 and split between creator, treasury, and team, which are set on chain at deploy.')
   }
 
-  const shareholders = [
-    { address: payer, shareBps: form.split.creator * 100 },
-    ...(vault && unsupported > 0 ? [{ address: vault, shareBps: unsupported * 100 }] : []),
-    ...(form.split.treasury > 0 ? [{ address: optionalPublicKey(form.treasuryWallet, 'Treasury wallet')!, shareBps: form.split.treasury * 100 }] : []),
-    ...(form.split.team > 0 ? [{ address: optionalPublicKey(form.teamWallet, 'Team wallet')!, shareBps: form.split.team * 100 }] : []),
-  ].filter(item => item.shareBps > 0)
-
-  const merged = new Map<string, { address: PublicKey; shareBps: number }>()
-  for (const item of shareholders) {
-    const key = item.address.toBase58()
-    const old = merged.get(key)
-    merged.set(key, { address: item.address, shareBps: (old?.shareBps || 0) + item.shareBps })
-  }
-  const finalShareholders = [...merged.values()]
-  // Creator 100% needs no fee sharing config at all. Anything else gets its
-  // own transaction after create: create plus buy plus sharing config is
-  // about 1621 bytes, far over the 1232 byte packet limit Nas hit.
+  const finalShareholders = pumpFeeShareholders({
+    split: form.split, payer,
+    treasuryWallet: form.split.treasury > 0 ? optionalPublicKey(form.treasuryWallet, 'Treasury wallet') : null,
+    teamWallet: form.split.team > 0 ? optionalPublicKey(form.teamWallet, 'Team wallet') : null,
+    vault, unsupported,
+  })
+  // Fee sharing gets its own transaction after create: create plus buy plus
+  // sharing config is about 1621 bytes, far over the 1232 byte packet limit
+  // Nas hit.
   const needsSharing = finalShareholders.length > 1 || finalShareholders[0]?.address.toBase58() !== payer.toBase58()
 
   const steps: PreparedTx[] = []

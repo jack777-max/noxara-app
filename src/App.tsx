@@ -89,7 +89,7 @@ export default function App(){
  const [form,setForm]=useState<LaunchForm>({name:'',symbol:'',description:'',metadataUri:'',website:'',twitter:'',telegram:'',route:'meteora',initialBuySol:'0',split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10},treasuryWallet:'',teamWallet:''})
  const total=splitTotal(form.split); const fee=ROUTE_FEES[form.route]; const creatorFee=volume*fee.creatorPct/100
  const platformFee=form.route==='meteora'?volume*0.00312:0
- const manifest=useMemo(()=>({app:'Noxara',domain:'noxasol.fun',route:form.route,mint:mintAddress||null,creatorWallet:address||null,token:{name:form.name,symbol:form.symbol.toUpperCase(),description:form.description,metadataUri:form.metadataUri},socials:{website:form.website,twitter:form.twitter,telegram:form.telegram},initialBuySol:parseSolAmount(form.initialBuySol)||0,routeFees:{traderPct:fee.traderPct,creatorPctOfVolume:fee.creatorPct,platformPctOfVolume:form.route==='meteora'?0.312:0},feeAutopilot:{mode:'manual split, automatic execution after vault keeper is live',split:form.split,treasuryWallet:form.treasuryWallet||null,teamWallet:form.teamWallet||null}}),[form,mintAddress,fee,address])
+ const manifest=useMemo(()=>({app:'Noxara',domain:'noxasol.fun',route:form.route,mint:mintAddress||null,creatorWallet:address||null,token:{name:form.name,symbol:form.symbol.toUpperCase(),description:form.description,metadataUri:form.metadataUri},socials:{website:form.website,twitter:form.twitter,telegram:form.telegram},initialBuySol:parseSolAmount(form.initialBuySol)||0,routeFees:{traderPct:fee.traderPct,creatorPctOfVolume:fee.creatorPct,...(form.route==='meteora'?{platformPctOfVolume:0.312}:{})},feeAutopilot:{mode:'manual split, automatic execution after vault keeper is live',split:form.split,treasuryWallet:form.treasuryWallet||null,teamWallet:form.teamWallet||null}}),[form,mintAddress,fee,address])
  useEffect(()=>{if(section!=='token'||!detailMint)return;let live=true;setMarket(null);setMarketMsg('Reading market data...');fetchTokenMarket(detailMint).then(m=>{if(!live)return;setMarket(m);setMarketMsg(m?'':'Pair is not indexed on DexScreener yet. Chart is being prepared, swap and claim below still work on chain.')}).catch(()=>{if(live)setMarketMsg('Market data could not be read right now. Swap and claim below still work on chain.')});return()=>{live=false}},[section,detailMint])
 
  useEffect(()=>{
@@ -390,7 +390,7 @@ export default function App(){
    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find contract address</button><button className="btn secondary" onClick={()=>go('launch')}>Start launch</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
    <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span>Noxara platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
    <div className="card heroCard"><div className="kicker">Creator fee per $100k volume</div><div className="big">${(100000*fee.creatorPct/100).toLocaleString()}</div>
-   <p className="muted">{fee.label}. Trader pays {fee.traderPct}%. Creator gets {fee.creatorPct}% of volume on the curve. Noxara platform gets {form.route==='meteora'?'0.312%':'0%'}.</p>
+   <p className="muted">{fee.label}. Trader pays {fee.traderPct}%. Creator gets {fee.creatorPct}% of volume on the curve.{form.route==='meteora'?' Noxara platform gets 0.312%.':''}</p>
    <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
    <div className="legend">{splitMeta.map(s=><div key={s.key}><span><i className="dot" style={{background:s.color}}/>{s.label}</span><b>{form.split[s.key]}%</b></div>)}</div></div>
   </header>}
@@ -403,9 +403,9 @@ export default function App(){
      :swapMarketMsg&&<div className="empty">{swapMarketMsg}</div>}</>}
    {swapPanel}
    <h3>Route fee preview</h3>
-   <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}% · Platform {r==='meteora'?'0.312%':'0%'}</p></button>)}</div>
+   <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%{r==='meteora'?' · Platform 0.312%':''}</p></button>)}</div>
    <label>Trading volume USD</label><input type="number" value={volume} onChange={e=>setVolume(Number(e.target.value||0))}/>
-   <div className="result">Trader fees ${ (volume*fee.traderPct/100).toLocaleString(undefined,{maximumFractionDigits:2}) } · Creator ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})} · Noxara platform ${platformFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
+   <div className="result">Trader fees ${ (volume*fee.traderPct/100).toLocaleString(undefined,{maximumFractionDigits:2}) } · Creator ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}{form.route==='meteora'?` · Noxara platform $${platformFee.toLocaleString(undefined,{maximumFractionDigits:2})}`:''}</div>
    <p className="muted small">Fee preview uses curve fees before graduation. Graduated pump.fun coins trade on PumpSwap, not the curve.</p></section>}
 
 
@@ -438,7 +438,7 @@ export default function App(){
    <div className="steps">{['Venue','Pair','Details','Review & Sign'].map((label,i)=><button key={label} className={`step ${launchStep===i+1?'active':''}`} onClick={()=>setLaunchStep(i+1)}><b>{i+1}</b> {label}</button>)}</div>
    <div className="launchStack"><div className="card">
     {launchStep===1&&<><h3>1. Choose venue</h3><p className="muted">Where the coin launches and where creator fees come from.</p>
-     <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}% · Noxara {r==='meteora'?'0.312%':'0%'}</p></button>)}</div>
+     <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%{r==='meteora'?' · Noxara 0.312%':''}</p></button>)}</div>
      <div className="actions"><button className="btn nextBtn" onClick={()=>setLaunchStep(2)}>Continue to Pair →</button></div></>}
     {launchStep===2&&<><h3>2. Choose pair</h3><p className="muted">Quote asset traders buy with. SOL is live on both venues today.</p>
      <div className="routeGrid">{['SOL','USDC','USDT'].map(q=><button key={q} disabled={q!=='SOL'} className={`route ${pair===q?'active':''}`} onClick={()=>setPair(q)}><b>{q}</b><p className="muted">{q==='SOL'?'Live pair for Meteora and pump.fun deploys':'Not live yet on Noxara deploy, shown so the choice is clear'}</p></button>)}</div>
@@ -466,7 +466,7 @@ export default function App(){
     </details>
     <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(2)}>Back</button><button className="btn nextBtn" onClick={()=>setLaunchStep(4)}>Continue to Review →</button></div></>}
     {launchStep===4&&<><h3>4. Review & sign</h3>
-     <div className="result">Venue {fee.label} · Pair {pair}<br/>Name {form.name||'(empty)'} · Ticker ${form.symbol||'(empty)'}<br/>First buy {form.initialBuySol||0} SOL · Creator wallet {address||'connect wallet first'}<br/>Fee Autopilot creator {form.split.creator}% · buyback burn {form.split.buybackBurn}% · holder rewards {form.split.holderRewards}% · treasury {form.split.treasury}% · team {form.split.team}%<br/>Trader fee {fee.traderPct}% · Creator {fee.creatorPct}% of volume · Noxara {form.route==='meteora'?'0.312%':'0%'} of volume</div>
+     <div className="result">Venue {fee.label} · Pair {pair}<br/>Name {form.name||'(empty)'} · Ticker ${form.symbol||'(empty)'}<br/>First buy {form.initialBuySol||0} SOL · Creator wallet {address||'connect wallet first'}<br/>Fee Autopilot creator {form.split.creator}% · buyback burn {form.split.buybackBurn}% · holder rewards {form.split.holderRewards}% · treasury {form.split.treasury}% · team {form.split.team}%<br/>Trader fee {fee.traderPct}% · Creator {fee.creatorPct}% of volume{form.route==='meteora'?' · Noxara 0.312% of volume':''}</div>
      {form.route==='meteora'&&form.split.creator<100&&<p className="warn small">Meteora pays creator fee to the creator wallet only today, the split executor is not live on this route yet. Set Creator to 100% in Details, or switch venue to pump.fun for treasury and team shares on chain.</p>}
      {form.route==='pump'&&(form.split.buybackBurn>0||form.split.holderRewards>0)&&<p className="warn small">Buyback burn and holder rewards are not live on pump.fun yet. Set those buckets to 0 in Details, creator treasury and team shares are set on chain at deploy.</p>}
      <p className="warn small">Simulation runs before signing. Deploy asks your connected wallet to sign. Nothing is sent by simulation.</p>
@@ -493,7 +493,7 @@ export default function App(){
    <label>Team wallet</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/></div>
    <div className="card"><h2>Where fees accumulate</h2><div className="feeTable">
     <div><b>Meteora</b><span>Trader 3% · Creator 2.088% · Noxara 0.312%</span><p>Creator and platform fees accumulate in the token pool, then claim to creator wallet and Noxara platform wallet.</p></div>
-    <div><b>pump.fun</b><span>Trader 1.25% · Creator 0.3% · Noxara 0%</span><p>Creator fee accumulates in the pump.fun fee vault, then creator claims it.</p></div></div>
+    <div><b>pump.fun</b><span>Trader 1.25% · Creator 0.3%</span><p>Creator fee accumulates in the pump.fun fee vault, then creator claims it.</p></div></div>
     <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
     {splitMeta.map(s=><div className="legendLine" key={s.key}><span>{s.label}</span><b>${(creatorFee*form.split[s.key]/100).toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>)}
     <p className="warn small">Honest status: split settings and manifest are live. Full automatic buyback, burn, and holder reward execution still needs the Noxara vault and keeper deployed and tested.</p></div></section>}
@@ -532,7 +532,7 @@ export default function App(){
   </section>}
 
   {section==='platform'&&<section id="platform" className="card"><div className="kicker">Account</div><h2>Platform earnings</h2>
-   <p className="muted">Platform fee from every coin deployed through Noxara, collected in one place. Meteora coins pay the platform 0.312% of volume into the pool, pump.fun coins pay 0% right now. The total below is read on chain from each pool.</p>
+   <p className="muted">Platform fee from every coin deployed through Noxara, collected in one place. The total below is read on chain from each pool.</p>
    <div className="result">Platform fee wallet, receives platform fees, not a token contract address:<br/>{PLATFORM_WALLET}<br/>Wallet balance: {platformGas===null?'checking...':`${(platformGas/1e9).toFixed(6)} SOL`}</div>
    {platformGas!==null&&platformGas<10000&&<p className="warn">Platform wallet holds almost no SOL for gas. Send a little SOL to the platform wallet first, the waiting fee cannot pay its own claim gas.</p>}
    {platformRows?<>

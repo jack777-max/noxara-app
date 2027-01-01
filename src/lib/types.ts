@@ -1,5 +1,8 @@
 export type Route = 'meteora' | 'pump'
 
+/** Noxara platform fee receiving wallet on Solana. Wallet, not a token CA. */
+export const PLATFORM_WALLET = 'HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE'
+
 export interface FeeSplit {
   creator: number
   buybackBurn: number
