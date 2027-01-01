@@ -16,16 +16,19 @@ import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
 import { humanizeRpcError } from './lib/rpc'
 import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
 import { buildCoinBoard, fetchBoardMarkets, type BoardCoin } from './lib/coinBoard'
+import { KNOWN_PLATFORM_COINS, PLATFORM_WALLET, checkPlatformFees, claimAllPlatformFees, mergePlatformCoins, totalClaimable, type PlatformFeeRow } from './lib/platform'
 
 const BOARD_SEED: Array<Omit<BoardCoin,'market'>> = [
  {mint:'6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump',name:'Post-Quantum SVM',symbol:'SOLJR',route:'pump',wallet:'BVoJN1meL3HxGskmGJwYBXFcfNZc64D27C6y1mm5W1og',deployedAt:null},
+ {mint:'VWYUy3tk4v5danbHP22bZ31FYcdDTqGasRpvwDqZboT',name:'Outbot',symbol:'BOT',route:'meteora',wallet:'FY5XWfrjbb7kZUcmyJ9iXSAqCgi83i8yXuvPGtBtCUwn',deployedAt:null},
+ {mint:'D1BQbTT6aP3pYuePrFbZNautzyDeNSnPrb8s3hGHmFee',name:'Fee Market',symbol:'FEE',route:'pump',wallet:'',deployedAt:null},
 ]
 
-type Section = 'swap'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'noxa'|'token'
+type Section = 'swap'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'platform'|'noxa'|'token'
 const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
  {id:'swap',label:'Swap',icon:'⇄',group:'Market'},{id:'coins',label:'Coins',icon:'◎',group:'Market'},{id:'search',label:'Search',icon:'⌕',group:'Market'},
  {id:'launch',label:'Launch',icon:'▲',group:'Create'},{id:'lock',label:'Lock',icon:'⬢',group:'Create'},{id:'creator',label:'Creator',icon:'✦',group:'Create'},{id:'fees',label:'Fees',icon:'%',group:'Create'},
- {id:'portfolio',label:'Portfolio',icon:'▦',group:'Account'},{id:'noxa',label:'$NOXA',icon:'N',group:'Account'},{id:'x',label:'X',icon:'𝕏',group:'Account'},
+ {id:'portfolio',label:'Portfolio',icon:'▦',group:'Account'},{id:'platform',label:'Platform',icon:'%',group:'Account'},{id:'noxa',label:'$NOXA',icon:'N',group:'Account'},{id:'x',label:'X',icon:'𝕏',group:'Account'},
 ]
 const splitMeta: Array<{key:keyof FeeSplit;label:string;color:string}> = [
  {key:'creator',label:'Creator wallet',color:'#b7ff2a'},{key:'buybackBurn',label:'Buyback and burn',color:'#ff4ecd'},
@@ -82,6 +85,7 @@ export default function App(){
  const [claimMint,setClaimMint]=useState(''); const [claimRoute,setClaimRoute]=useState<ClaimRouteChoice>('auto')
  const [claimInfo,setClaimInfo]=useState<ClaimableInfo|null>(null); const [claimBusy,setClaimBusy]=useState(false)
  const [claimMsg,setClaimMsg]=useState('Paste your token CA, then tap Check claimable. Noxara reads the waiting creator fee on chain before any claim.')
+ const [platformRows,setPlatformRows]=useState<PlatformFeeRow[]|null>(null); const [platformBusy,setPlatformBusy]=useState(false); const [platformMsg,setPlatformMsg]=useState(''); const [platformGas,setPlatformGas]=useState<number|null>(null); const [solUsd,setSolUsd]=useState<number|null>(null)
  const [form,setForm]=useState<LaunchForm>({name:'',symbol:'',description:'',metadataUri:'',website:'',twitter:'',telegram:'',route:'meteora',initialBuySol:'0',split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10},treasuryWallet:'',teamWallet:''})
  const total=splitTotal(form.split); const fee=ROUTE_FEES[form.route]; const creatorFee=volume*fee.creatorPct/100
  const platformFee=form.route==='meteora'?volume*0.00312:0
@@ -129,6 +133,10 @@ export default function App(){
    // eslint-disable-next-line react-hooks/exhaustive-deps
  },[section,launches])
 
+ const platformCoins=useMemo(()=>mergePlatformCoins(KNOWN_PLATFORM_COINS,launches),[launches])
+ async function loadPlatform(){setPlatformBusy(true);setPlatformMsg('Reading platform fee on every Noxara coin on chain...');try{const [rows,gas]=await Promise.all([checkPlatformFees(connection,platformCoins),connection.getBalance(new PublicKey(PLATFORM_WALLET)).catch(()=>null)]);setPlatformRows(rows);setPlatformGas(gas);setPlatformMsg('')}catch(e){setPlatformMsg(humanizeClaimError(e))}finally{setPlatformBusy(false)}}
+ useEffect(()=>{if(section!=='platform')return;loadPlatform();fetch('https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112').then(r=>r.json()).then(j=>{const pair=(j.pairs||[]).find((x:any)=>x.chainId==='solana'&&x.priceUsd);if(pair)setSolUsd(Number(pair.priceUsd))}).catch(()=>{})},[section,launches])
+ async function runPlatformClaim(){if(address!==PLATFORM_WALLET){setPlatformMsg(`Connect the platform wallet ${PLATFORM_WALLET} to claim. Other wallets only see the public total.`);setWalletOpen(true);return}setPlatformBusy(true);try{const results=await claimAllPlatformFees({connection,wallet:walletShim,coins:platformCoins,onStatus:setPlatformMsg});setPlatformMsg(results.map(r=>`Claimed ${lamportsToSol(r.lamports)} SOL from ${r.coin.name} $${r.coin.symbol}\nSignature: ${r.signature}`).join('\n'));await loadPlatform()}catch(e){setPlatformMsg(humanizeClaimError(e))}finally{setPlatformBusy(false)}}
  useEffect(()=>{probeGpu().then(r=>setEngine(r.available?`GPU ready (${r.label})`:`CPU fallback, ${r.label}`)).catch(()=>setEngine('CPU fallback, GPU probe failed'))},[])
  useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
  useEffect(()=>{if(!address){setBalance(null);setUsdcBalance(null);return} const owner=new PublicKey(address); connection.getBalance(owner).then(v=>setBalance(v/1e9)).catch(()=>setBalance(null)); connection.getParsedTokenAccountsByOwner(owner,{mint:USDC_MINT}).then(r=>setUsdcBalance(r.value.reduce((a,x)=>a+(x.account.data.parsed.info.tokenAmount.uiAmount||0),0))).catch(()=>setUsdcBalance(null))},[address,connection,quoteTick])
@@ -521,6 +529,24 @@ export default function App(){
    </div>}
    {!claimInfo&&<p className="muted small">Claim fee stays off until Check claimable finds waiting fee for the connected wallet.</p>}
    <div className="result" style={{whiteSpace:'pre-wrap'}}>{claimMsg}</div>
+  </section>}
+
+  {section==='platform'&&<section id="platform" className="card"><div className="kicker">Account</div><h2>Platform earnings</h2>
+   <p className="muted">Platform fee from every coin deployed through Noxara, collected in one place. Meteora coins pay the platform 0.312% of volume into the pool, pump.fun coins pay 0% right now. The total below is read on chain from each pool.</p>
+   <div className="result">Platform fee wallet, receives platform fees, not a token contract address:<br/>{PLATFORM_WALLET}<br/>Wallet balance: {platformGas===null?'checking...':`${(platformGas/1e9).toFixed(6)} SOL`}</div>
+   {platformGas!==null&&platformGas<10000&&<p className="warn">Platform wallet holds almost no SOL for gas. Send a little SOL to the platform wallet first, the waiting fee cannot pay its own claim gas.</p>}
+   {platformRows?<>
+    <div className="stats"><div><b>{lamportsToSol(totalClaimable(platformRows))} SOL</b><span>Total claimable{solUsd?` · about $${(Number(lamportsToSol(totalClaimable(platformRows)))*solUsd).toFixed(2)}`:''}</span></div><div><b>{platformRows.length}</b><span>Noxara coins checked</span></div></div>
+    <div className="coinGrid">{platformRows.map(r=><div key={r.coin.mint} className="coin"><b>{r.coin.name} ${r.coin.symbol}</b><span>{r.coin.route==='meteora'?'Meteora DBC':'pump.fun'} · claimable {lamportsToSol(r.claimableLamports)} SOL{solUsd&&!r.claimableLamports.isZero()?` · about $${(Number(lamportsToSol(r.claimableLamports))*solUsd).toFixed(2)}`:''}</span><code>{r.coin.mint}</code><small>{r.note}</small><div className="actions"><button className="btn secondary" onClick={()=>openToken(r.coin.mint,{name:r.coin.name,symbol:r.coin.symbol,route:r.coin.route})}>Open coin</button></div></div>)}</div>
+   </>:<div className="empty">Reading platform fee on chain...</div>}
+   <div className="actions">
+    <button className="btn secondary" disabled={platformBusy} onClick={loadPlatform}>{platformBusy?'Checking...':'Refresh total'}</button>
+    <button className="btn" disabled={platformBusy||!platformRows||totalClaimable(platformRows).isZero()||address!==PLATFORM_WALLET} onClick={runPlatformClaim}>Claim all</button>
+    {address!==PLATFORM_WALLET&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect platform wallet</button>}
+   </div>
+   {address&&address!==PLATFORM_WALLET&&<p className="muted small">Connected wallet is not the platform wallet, so Claim all stays off. The total above is public, anyone can read it on chain.</p>}
+   {!address&&<p className="muted small">Anyone can see the public total. Claim all only turns on for the platform wallet.</p>}
+   {platformMsg&&<div className="result" style={{whiteSpace:'pre-wrap'}}>{platformMsg}</div>}
   </section>}
 
   {section==='portfolio'&&<section id="portfolio" className="card"><div className="kicker">Portfolio</div><h2>Your Noxara portfolio</h2>
