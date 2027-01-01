@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { pickBestPair, pairToMarket, chartEmbedUrl, fmtUsd } from '../src/lib/tokenDetail.ts'
+import { pickBestPair, pairToMarket, chartEmbedUrl, fmtUsd, coinPath, coinUrl, parseCoinPath } from '../src/lib/tokenDetail.ts'
 const mint = 'Mint111'
 const pairs = [
   { chainId: 'solana', dexId: 'pumpfun', pairAddress: 'P1', baseToken: { address: mint, name: 'A', symbol: 'A' }, liquidity: { usd: 100 }, priceUsd: '0.001', marketCap: 1000 },
@@ -14,4 +14,12 @@ assert.equal(m.marketCapUsd, 2000)
 assert.equal(m.imageUrl, 'https://x/y.png')
 assert.ok(chartEmbedUrl('P2').includes('dexscreener.com/solana/P2?embed=1'))
 assert.equal(fmtUsd(null), 'Not available yet')
+const nas = '6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump'
+assert.equal(coinPath(nas), `/coin/${nas}`)
+assert.equal(coinUrl(nas), `https://noxasol.fun/coin/${nas}`)
+assert.equal(parseCoinPath(`/coin/${nas}`), nas)
+assert.equal(parseCoinPath(`/coin/${nas}/`), nas)
+assert.equal(parseCoinPath('/'), null)
+assert.equal(parseCoinPath('/coin/not-a-mint'), null)
+assert.equal(parseCoinPath(`/coin/${nas}/extra`), null)
 console.log('token detail tests passed')

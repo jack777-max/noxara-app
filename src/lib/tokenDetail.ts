@@ -58,6 +58,26 @@ export function chartEmbedUrl(pairAddress: string): string {
   return `https://dexscreener.com/solana/${pairAddress}?embed=1&theme=dark&trades=0&info=0`
 }
 
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+
+/** Shareable Noxara coin path, for example /coin/<mint>. */
+export function coinPath(mint: string): string {
+  return `/coin/${mint}`
+}
+
+export function coinUrl(mint: string, origin = 'https://noxasol.fun'): string {
+  return `${origin.replace(/\/$/, '')}${coinPath(mint)}`
+}
+
+/** Mint from a /coin/<mint> deep link, or null for any other path. */
+export function parseCoinPath(pathname: string): string | null {
+  const m = pathname.match(/^\/coin\/([^/]+)\/?$/)
+  if (!m) return null
+  let mint = m[1]
+  try { mint = decodeURIComponent(mint) } catch { return null }
+  return BASE58.test(mint) ? mint : null
+}
+
 export function fmtUsd(v: number | null): string {
   if (v === null) return 'Not available yet'
   if (v > 0 && v < 0.01) return `$${v.toPrecision(3)}`

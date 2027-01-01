@@ -14,7 +14,7 @@ import { redistributeSplit } from './lib/split'
 import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSigner'
 import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
 import { humanizeRpcError } from './lib/rpc'
-import { chartEmbedUrl, fetchTokenMarket, fmtUsd, type TokenMarket } from './lib/tokenDetail'
+import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
 
 type Section = 'swap'|'trade'|'coins'|'search'|'launch'|'lock'|'creator'|'fees'|'portfolio'|'noxa'|'token'
 const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
@@ -57,7 +57,7 @@ function SplitControl({label,value,onChange}:{label:string;value:number;onChange
 
 export default function App(){
  const {connection}=useConnection()
- const mintRef=useRef<MintSigner|null>(null); const workersRef=useRef<Worker[]>([]); const gpuStopRef=useRef(false)
+ const mintRef=useRef<MintSigner|null>(null); const workersRef=useRef<Worker[]>([]); const gpuStopRef=useRef(false); const sectionRef=useRef<Section>('launch')
  const [section,setSection]=useState<Section>('launch'); const [drawer,setDrawer]=useState(false); const [walletOpen,setWalletOpen]=useState(false); const [profileOpen,setProfileOpen]=useState(false)
  const [walletQuery,setWalletQuery]=useState(''); const [detectedTick,setDetectedTick]=useState(0)
  const [address,setAddress]=useState(''); const [walletName,setWalletName]=useState(''); const [balance,setBalance]=useState<number|null>(null); const [walletMsg,setWalletMsg]=useState('')
@@ -69,7 +69,7 @@ export default function App(){
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
  const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [tradeMsg,setTradeMsg]=useState('Paste a token CA launched on Meteora DBC or pump.fun, choose buy or sell, then tap Get quote.');
- const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false)
+ const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
  const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
  const [launches,setLaunches]=useState<LaunchRecord[]>(()=>{try{return loadLaunchRecords(localStorage)}catch{return[]}})
  const [claimMint,setClaimMint]=useState(''); const [claimRoute,setClaimRoute]=useState<ClaimRouteChoice>('auto')
@@ -80,6 +80,17 @@ export default function App(){
  const platformFee=form.route==='meteora'?volume*0.00312:0
  const manifest=useMemo(()=>({app:'Noxara',domain:'noxasol.fun',route:form.route,mint:mintAddress||null,creatorWallet:address||null,token:{name:form.name,symbol:form.symbol.toUpperCase(),description:form.description,metadataUri:form.metadataUri},socials:{website:form.website,twitter:form.twitter,telegram:form.telegram},initialBuySol:parseSolAmount(form.initialBuySol)||0,routeFees:{traderPct:fee.traderPct,creatorPctOfVolume:fee.creatorPct,platformPctOfVolume:form.route==='meteora'?0.312:0},feeAutopilot:{mode:'manual split, automatic execution after vault keeper is live',split:form.split,treasuryWallet:form.treasuryWallet||null,teamWallet:form.teamWallet||null}}),[form,mintAddress,fee,address])
  useEffect(()=>{if(section!=='token'||!detailMint)return;let live=true;setMarket(null);setMarketMsg('Reading market data...');fetchTokenMarket(detailMint).then(m=>{if(!live)return;setMarket(m);setMarketMsg(m?'':'Pair is not indexed on DexScreener yet. Chart is being prepared, swap and claim below still work on chain.')}).catch(()=>{if(live)setMarketMsg('Market data could not be read right now. Swap and claim below still work on chain.')});return()=>{live=false}},[section,detailMint])
+
+ useEffect(()=>{
+   const fromUrl=()=>{
+     const mint=parseCoinPath(location.pathname)
+     if(mint){try{new PublicKey(mint);openToken(mint,{},false);return}catch{/* fall through */}}
+     if(location.pathname.startsWith('/coin/')){setSection('coins');setCoinMsg('That coin link is not a valid Solana contract address. Search by name, ticker, or contract address.')}
+     else if(sectionRef.current==='token')setSection('launch')
+   }
+   fromUrl(); addEventListener('popstate',fromUrl); return ()=>removeEventListener('popstate',fromUrl)
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[])
 
  useEffect(()=>{probeGpu().then(r=>setEngine(r.available?`GPU ready (${r.label})`:`CPU fallback, ${r.label}`)).catch(()=>setEngine('CPU fallback, GPU probe failed'))},[])
  useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
@@ -92,8 +103,8 @@ export default function App(){
    return [...rows,...extra].filter(r=>r.name.toLowerCase().includes(walletQuery.toLowerCase())).sort((a,b)=>Number(b.detected)-Number(a.detected))
  },[walletQuery,standardWallets,detectedTick])
 
- function go(id:Section){setSection(id);setDrawer(false);scrollTo({top:0,behavior:'smooth'})}
- function openToken(mint:string,meta:Partial<typeof detailMeta>={}){setDetailMint(mint);setDetailMeta({name:meta.name||'',symbol:meta.symbol||'',route:meta.route||'auto',wallet:meta.wallet||'',image:meta.image||''});setTradeMint(mint);setTradeQuote(null);setClaimMint(mint);setClaimRoute(meta.route&&meta.route!=='auto'?meta.route:'auto');setClaimInfo(null);setSection('token');setDrawer(false);scrollTo({top:0})}
+ function go(id:Section){sectionRef.current=id;setSection(id);setDrawer(false);if(location.pathname!=='/')history.pushState(null,'','/');scrollTo({top:0,behavior:'smooth'})}
+ function openToken(mint:string,meta:Partial<typeof detailMeta>={},push=true){setDetailMint(mint);setDetailMeta({name:meta.name||'',symbol:meta.symbol||'',route:meta.route||'auto',wallet:meta.wallet||'',image:meta.image||''});setTradeMint(mint);setTradeQuote(null);setClaimMint(mint);setClaimRoute(meta.route&&meta.route!=='auto'?meta.route:'auto');setClaimInfo(null);sectionRef.current='token';setSection('token');setDrawer(false);if(push&&location.pathname!==coinPath(mint))history.pushState(null,'',coinPath(mint));scrollTo({top:0})}
  function patch(p:Partial<LaunchForm>){setForm(prev=>({...prev,...p}))}
  function setSplit(key:keyof FeeSplit,value:number){setForm(prev=>({...prev,split:redistributeSplit(prev.split,key,value)}))}
 
@@ -418,7 +429,8 @@ export default function App(){
    <div><h2>{detailMeta.name||market?.name||'Token'} <span className="purple">${detailMeta.symbol||market?.symbol||''}</span></h2>
    <p className="muted">{detailMeta.route==='meteora'?'Meteora DBC':detailMeta.route==='pump'?'pump.fun':(market?.dexId||'Venue read on swap quote')}{detailMeta.wallet?` · Creator ${short(detailMeta.wallet)}`:''}</p></div></div>
    <label>Contract address</label><div className="result">{detailMint}</div>
-   <div className="actions"><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(detailMint);setDetailCopied(true);setTimeout(()=>setDetailCopied(false),1500)}}>{detailCopied?'Copied':'Copy CA'}</button>
+   <div className="actions"><button className="btn" onClick={()=>{navigator.clipboard.writeText(coinUrl(detailMint,location.origin));setLinkCopied(true);setTimeout(()=>setLinkCopied(false),1500)}}>{linkCopied?'Link copied':'Copy coin link'}</button>
+   <button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(detailMint);setDetailCopied(true);setTimeout(()=>setDetailCopied(false),1500)}}>{detailCopied?'Copied':'Copy CA'}</button>
    <a className="btn secondary" href={`https://solscan.io/token/${detailMint}`} target="_blank" rel="noreferrer">Explorer</a>
    <a className="btn secondary" href={market?.pairUrl||`https://dexscreener.com/solana/${detailMint}`} target="_blank" rel="noreferrer">DexScreener</a>
    {detailMeta.route==='pump'&&<a className="btn secondary" href={`https://pump.fun/coin/${detailMint}`} target="_blank" rel="noreferrer">pump.fun</a>}
