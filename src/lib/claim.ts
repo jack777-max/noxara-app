@@ -96,7 +96,7 @@ export function humanizeClaimError(error: unknown): string {
   if (/blockhash not found|block height exceeded/i.test(message)) {
     return 'The transaction expired before it landed. Check claimable again, then claim once more.'
   }
-  if (/403|forbidden|429|rate limit|too many requests|failed to fetch|network|timeout|paid plan|personal token/i.test(message)) {
+  if (/403|forbidden|429|rate limit|too many requests|failed to fetch|network|timeout|paid plan|personal token|simulation|jsonrpc|Program log:/i.test(message)) {
     return humanizeRpcError(error)
   }
   return message
@@ -225,7 +225,7 @@ async function checkPump(
     shareholders: null,
     canClaim: blocked === null,
     claimBlockedReason: blocked,
-    detail: 'pump.fun creator fee vault for this coin creator. Claiming collects the waiting SOL into the connected creator wallet.',
+    detail: 'pump.fun creator fee vault for this creator wallet, across coins by the same creator. Claiming collects the waiting SOL into the connected creator wallet.',
   }
 }
 
@@ -238,10 +238,19 @@ export async function checkClaimable(
   const mint = parseMint(mintValue)
   const wantMeteora = choice === 'auto' || choice === 'meteora'
   const wantPump = choice === 'auto' || choice === 'pump'
-  const [meteora, pump] = await Promise.all([
+  const settled = await Promise.allSettled([
     wantMeteora ? checkMeteora(connection, mint, wallet) : Promise.resolve(null),
     wantPump ? checkPump(connection, mint, wallet) : Promise.resolve(null),
   ])
+  const meteora = settled[0].status === 'fulfilled' ? settled[0].value : null
+  const pump = settled[1].status === 'fulfilled' ? settled[1].value : null
+  if (!meteora && !pump) {
+    const meaningful = settled
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason)
+      .find(reason => !/not found|No .*pool|no pump\.fun bonding curve/i.test(String(reason?.message ?? reason)))
+    if (meaningful) throw meaningful
+  }
   if (meteora && pump) {
     throw new Error('This mint was found on both Meteora DBC and pump.fun. Pick the route you launched with, then check again.')
   }
@@ -310,10 +319,11 @@ export async function claimCreatorFee(args: ClaimArgs): Promise<string> {
   const latest = await args.connection.getLatestBlockhash('confirmed')
   tx.feePayer = wallet
   tx.recentBlockhash = latest.blockhash
+  const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
+  if (size > 1232) throw new Error('Claim transaction is too large to send in one piece. Nothing was sent.')
   const sim = await args.connection.simulateTransaction(tx)
   if (sim.value.err) {
-    const logs = sim.value.logs?.slice(-6).join('\n') || ''
-    throw new Error(`Claim simulation failed, nothing was sent: ${JSON.stringify(sim.value.err)}${logs ? `\n${logs}` : ''}`)
+    throw new Error('Claim simulation did not pass, so nothing was sent. Check claimable again, keep a little SOL for gas, then claim once more.')
   }
   args.onStatus('Simulation clean. Waiting for wallet signature...')
   const signed = await args.wallet.signTransaction(tx)

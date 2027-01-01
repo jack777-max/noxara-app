@@ -29,11 +29,18 @@ export async function findMeteoraPool(
         const account = await client.state.getPool(poolAddress)
         if (account) return { publicKey: poolAddress, account }
       }
-      if (rows.length === 0) return null
+      // Empty rows can mean the data API has not indexed a just launched
+      // pool yet, so still try the on-chain lookup below.
     }
   } catch {
     // Fall through to the GPA lookup below.
   }
-  const pool = await client.state.getPoolByBaseMint(mint)
-  return pool ? { publicKey: pool.publicKey, account: pool.account } : null
+  try {
+    const pool = await client.state.getPoolByBaseMint(mint)
+    return pool ? { publicKey: pool.publicKey, account: pool.account } : null
+  } catch {
+    // GPA is gated on keyless public RPCs. Treat as not found rather than
+    // failing the whole claim or trade check for the other venue.
+    return null
+  }
 }

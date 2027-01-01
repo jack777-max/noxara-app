@@ -136,15 +136,25 @@ export default async function handler(req: Request) {
   if (image.type && !image.type.startsWith('image/')) {
     return json({ error: 'Logo must be an image file.' }, 400)
   }
-  try {
-    const jwt = process.env.PINATA_JWT
-    if (jwt) return json(await uploadViaPinata(jwt, form, image))
-    try {
-      return json(await uploadViaRelay(form, image))
-    } catch {
-      return json(await uploadKeyless(form, image))
-    }
-  } catch {
-    return json({ error: UPLOAD_ERROR }, 502)
+  const banner = form.get('banner')
+  if (banner instanceof File && banner.size > 0) {
+    if (banner.size > 5 * 1024 * 1024) return json({ error: 'Banner image is over 5 MB. Choose a smaller image.' }, 400)
+    if (banner.type && !banner.type.startsWith('image/')) return json({ error: 'Banner must be an image file.' }, 400)
   }
+  const name = String(form.get('name') || '').trim()
+  const symbol = String(form.get('symbol') || '').trim()
+  if (!name || !symbol) return json({ error: 'Token name and ticker are required before upload.' }, 400)
+  if (name.length > 32) return json({ error: 'Token name is too long. Keep it at 32 characters or less.' }, 400)
+  if (symbol.length > 10) return json({ error: 'Ticker is too long. Keep it at 10 characters or less.' }, 400)
+  // Try every upload route in order. One route being down must not block a
+  // deploy when another route can pin the same metadata.
+  const routes: Array<() => Promise<{ uri: string; image: string }>> = []
+  const jwt = process.env.PINATA_JWT
+  if (jwt) routes.push(() => uploadViaPinata(jwt, form, image))
+  routes.push(() => uploadViaRelay(form, image))
+  routes.push(() => uploadKeyless(form, image))
+  for (const route of routes) {
+    try { return json(await route()) } catch { /* try next route */ }
+  }
+  return json({ error: UPLOAD_ERROR }, 502)
 }

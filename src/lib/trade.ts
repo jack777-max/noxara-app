@@ -169,7 +169,9 @@ async function quoteMeteora(
   const amountIn = side === 'buy'
     ? parseDecimalToUnits(amountText, 9)
     : parseDecimalToUnits(amountText, mintData.decimals)
-  const quote = client.pool.swapQuote({
+  let quote
+  try {
+    quote = client.pool.swapQuote({
     virtualPool: pool.account as never,
     config,
     swapBaseForQuote: side === 'sell',
@@ -177,8 +179,16 @@ async function quoteMeteora(
     slippageBps: Math.round(slippagePct * 100),
     hasReferral: false,
     eligibleForFirstSwapWithMinFee: false,
-    currentPoint,
-  })
+      currentPoint,
+    })
+  } catch (error) {
+    if (/liquidity.*insufficient|insufficient.*liquidity/i.test(error instanceof Error ? error.message : String(error))) {
+      throw new Error(side === 'sell'
+        ? 'This pool does not have enough SOL liquidity yet to sell that amount. Try a smaller sell amount, or wait for buys first.'
+        : 'This pool does not have enough token liquidity for that buy amount. Try a smaller buy amount.')
+    }
+    throw error
+  }
   if (quote.outputAmount.isZero()) throw new Error('Amount is too small for this pool curve.')
   return {
     route: 'meteora', side, mint: mint.toBase58(), amountIn,
@@ -197,10 +207,22 @@ export async function quoteTrade(
     throw new Error('Slippage must be between 0 and 50 percent.')
   }
   const mint = parseMint(mintValue)
-  const [meteora, pump] = await Promise.all([
+  const settled = await Promise.allSettled([
     quoteMeteora(connection, mint, side, amountText, slippagePct),
     quotePump(connection, mint, side, amountText, slippagePct),
   ])
+  const meteora = settled[0].status === 'fulfilled' ? settled[0].value : null
+  const pump = settled[1].status === 'fulfilled' ? settled[1].value : null
+  if (!meteora && !pump) {
+    // A venue that found the token but failed quoting or reading (graduated,
+    // wrong quote mint, thin liquidity) must surface its real reason, not a
+    // misleading not found. Pure lookup misses fall through to not found.
+    const meaningful = settled
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason)
+      .find(reason => !/not found|No .*pool|no pump\.fun bonding curve/i.test(String(reason?.message ?? reason)))
+    if (meaningful) throw meaningful
+  }
   if (meteora && pump) {
     throw new Error('This mint was found on both Meteora DBC and pump.fun, so Noxara will not guess the venue.')
   }
@@ -301,10 +323,11 @@ export async function executeTrade(args: TradeArgs): Promise<string> {
   const latest = await args.connection.getLatestBlockhash('confirmed')
   tx.feePayer = wallet
   tx.recentBlockhash = latest.blockhash
+  const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
+  if (size > 1232) throw new Error('Trade transaction is too large to send in one piece. Nothing was sent.')
   const sim = await args.connection.simulateTransaction(tx)
   if (sim.value.err) {
-    const logs = sim.value.logs?.slice(-6).join('\n') || ''
-    throw new Error(`Trade simulation failed, nothing was sent: ${JSON.stringify(sim.value.err)}${logs ? `\n${logs}` : ''}`)
+    throw new Error('Trade simulation did not pass, so nothing was sent. Quote again, check amount and wallet balance, then trade once more.')
   }
   args.onStatus('Simulation clean. Waiting for wallet signature...')
   const signed = await args.wallet.signTransaction(tx)

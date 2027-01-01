@@ -104,9 +104,12 @@ export function humanizeRpcError(error: unknown): string {
   if (/insufficient|Attempt to debit an account but found no record/i.test(message)) {
     return 'The connected wallet does not have enough SOL for this. Top up SOL for the buy amount plus gas, then try again.'
   }
-  // Strip raw JSON-RPC payloads if any slipped through.
-  if (/jsonrpc|^\s*\{/.test(message)) {
-    return 'The Solana network returned an error. Wait a few seconds, then tap again.'
+  if (/simulation (failed|did not pass)/i.test(message)) {
+    return 'Simulation did not pass, so nothing was sent. Check the amount, the token CA, and your wallet SOL balance, then try again.'
+  }
+  // Strip raw JSON-RPC payloads and program logs if any slipped through.
+  if (/jsonrpc|^\s*\{|Program log:|custom program error/i.test(message)) {
+    return 'The Solana network returned an error. Wait a few seconds, then tap again. If you already signed in your wallet, check wallet activity first so you do not send twice.'
   }
   return message
 }
@@ -124,7 +127,7 @@ export async function confirmSignature(
     const statuses = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })
     const status = statuses.value[0]
     if (status?.err) {
-      throw new Error(`Transaction failed on chain: ${JSON.stringify(status.err)}`)
+      throw new Error('Transaction failed on chain. Check the signature in your wallet activity before retrying, so you do not send twice.')
     }
     if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') return
     const height = await connection.getBlockHeight('confirmed').catch(() => null)

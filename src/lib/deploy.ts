@@ -22,6 +22,16 @@ export interface DeployArgs {
   form: LaunchForm
   mint: MintSigner
   onStatus: (message: string) => void
+  /** Fired as each step confirms, so the launch can be recorded even if a
+   * later step (fee sharing, first buy) still needs a retry. */
+  onStepConfirmed?: (label: string, signature: string) => void
+}
+
+export function parseSolAmount(value: string): number {
+  const normalized = String(value ?? '').trim().replace(',', '.')
+  if (!normalized) return 0
+  const amount = Number(normalized)
+  return Number.isFinite(amount) ? amount : NaN
 }
 
 interface PreparedTx {
@@ -56,15 +66,35 @@ function optionalPublicKey(value: string | undefined, label: string) {
   try { return new PublicKey(value.trim()) } catch { throw new Error(`${label} is not a valid Solana public key.`) }
 }
 
+function requiredPublicKey(value: string | undefined, label: string) {
+  if (!value?.trim()) throw new Error(`${label} is required because that fee bucket is above 0%. Paste the wallet address, or set the bucket to 0%.`)
+  return optionalPublicKey(value, label)!
+}
+
 function validate(args: DeployArgs) {
   const { wallet, form } = args
-  if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect Phantom, Solflare, or Bitget Wallet first.')
+  if (!wallet.publicKey || !wallet.signTransaction) throw new Error('Connect a Solana wallet first.')
   if (!form.name.trim() || !form.symbol.trim()) throw new Error('Token name and ticker are required.')
-  if (!form.metadataUri.trim()) throw new Error('Metadata URI is required before deploy.')
-  const buy = Number(form.initialBuySol || 0)
-  if (!Number.isFinite(buy) || buy < 0) throw new Error('Initial buy SOL must be zero or more.')
-  if (form.split.treasury > 0) optionalPublicKey(form.treasuryWallet, 'Treasury wallet')
-  if (form.split.team > 0) optionalPublicKey(form.teamWallet, 'Team wallet')
+  if (form.name.trim().length > 32) throw new Error('Token name is too long. Keep it at 32 characters or less so the deploy transaction fits.')
+  if (form.symbol.trim().length > 10) throw new Error('Ticker is too long. Keep it at 10 characters or less.')
+  if (!form.metadataUri.trim()) throw new Error('Choose a logo image first so metadata can be created, or paste a metadata URI in Advanced.')
+  const buy = parseSolAmount(form.initialBuySol)
+  if (!Number.isFinite(buy) || buy < 0) throw new Error('First buy SOL must be zero or more. Example: 0.5 or 1,2.')
+  const total = form.split.creator + form.split.buybackBurn + form.split.holderRewards + form.split.treasury + form.split.team
+  if (total !== 100) throw new Error(`Fee split must total 100%. Current total is ${total}%.`)
+  if (form.split.treasury > 0) requiredPublicKey(form.treasuryWallet, 'Treasury wallet')
+  if (form.split.team > 0) requiredPublicKey(form.teamWallet, 'Team wallet')
+  for (const [label, value] of [['Website', form.website], ['X / Twitter', form.twitter], ['Telegram', form.telegram]] as const) {
+    if (value.trim() && !/^https?:\/\//i.test(value.trim())) {
+      throw new Error(`${label} must start with https:// or be left empty.`)
+    }
+  }
+  if (form.route === 'meteora' && form.split.creator < 100) {
+    // Meteora creator fee claims to the pool creator wallet only. The
+    // autopilot buckets have no on-chain executor on this route yet, so a
+    // split deploy here would silently pay 100% to creator. Fail closed.
+    throw new Error('Meteora deploy pays creator fee to the creator wallet only today, the Fee Autopilot split executor is not live on this route yet. Set Creator to 100% for Meteora, or use pump.fun where treasury and team shares are set on chain.')
+  }
   return wallet.publicKey
 }
 
@@ -122,14 +152,14 @@ export function meteoraCurveConfig() {
 async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<PreparedTx[]> {
   const { connection, form, mint } = args
   const client = new DynamicBondingCurveClient(connection, 'confirmed')
-  const buySol = Number(form.initialBuySol || 0)
+  const buySol = parseSolAmount(form.initialBuySol)
   const firstBuyParam = buySol > 0 ? {
     buyer: payer,
     buyAmount: new BN(Math.floor(buySol * LAMPORTS_PER_SOL)),
     minimumAmountOut: new BN(1),
     referralTokenAccount: null,
   } : undefined
-  const existingConfig = optionalPublicKey(import.meta.env.VITE_METEORA_DBC_CONFIG, 'VITE_METEORA_DBC_CONFIG')
+  const existingConfig = optionalPublicKey(import.meta.env?.VITE_METEORA_DBC_CONFIG, 'VITE_METEORA_DBC_CONFIG')
 
   if (existingConfig) {
     const tx = await client.creator.createPoolWithFirstBuy({
@@ -143,7 +173,17 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
   }
 
   const configKeypair = Keypair.generate()
-  const feeClaimer = optionalPublicKey(import.meta.env.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey('HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE')
+  const buildPoolTx = async () => {
+    const tx = await client.creator.createPoolWithFirstBuy({
+      createPoolParam: {
+        name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), uri: form.metadataUri.trim(),
+        payer, poolCreator: payer, config: configKeypair.publicKey, baseMint: mint.publicKey,
+      },
+      firstBuyParam,
+    })
+    return tx
+  }
+  const feeClaimer = optionalPublicKey(import.meta.env?.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey('HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE')
   const curveConfig = meteoraCurveConfig()
   const { createConfigTx, createPoolWithFirstBuyTx } = await client.partner.createConfigAndPoolWithFirstBuy({
     payer,
@@ -158,23 +198,27 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
     },
     firstBuyParam,
   })
+  void createPoolWithFirstBuyTx
   return [
-    { label: `Meteora create Noxara config ${configKeypair.publicKey.toBase58()}`, tx: createConfigTx, signers: [signerFromSeed(configKeypair.publicKey.toBase58(), configKeypair.secretKey.slice(0, 32))] },
-    { label: 'Meteora create pool', tx: createPoolWithFirstBuyTx, signers: [mint] },
+    { label: 'Meteora create Noxara config', tx: createConfigTx, signers: [signerFromSeed(configKeypair.publicKey.toBase58(), configKeypair.secretKey.slice(0, 32))] },
+    // Built lazily after the config step confirms, so its simulation in the
+    // deploy flow is a real clean simulation, not a guess against a config
+    // account that does not exist yet.
+    { label: 'Meteora create pool', buildTx: buildPoolTx, signers: [mint] },
   ]
 }
 
 async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx[]> {
   const { connection, form, mint } = args
-  const buySol = Number(form.initialBuySol || 0)
+  const buySol = parseSolAmount(form.initialBuySol)
   const name = form.name.trim()
   const symbol = form.symbol.trim().toUpperCase()
   const uri = form.metadataUri.trim()
 
-  const vault = optionalPublicKey(import.meta.env.VITE_NOXARA_VAULT, 'VITE_NOXARA_VAULT')
+  const vault = optionalPublicKey(import.meta.env?.VITE_NOXARA_VAULT, 'VITE_NOXARA_VAULT')
   const unsupported = form.split.buybackBurn + form.split.holderRewards
   if (unsupported > 0 && !vault) {
-    throw new Error('pump.fun deploy is connected, but buyback burn and holder rewards need VITE_NOXARA_VAULT set to the Noxara vault public key. Set those buckets to 0 for a direct creator, treasury, and team fee split, or deploy the vault first.')
+    throw new Error('Buyback burn and holder rewards are not live on pump.fun yet, their executor is still being built. Set those two buckets to 0 and split between creator, treasury, and team, which are set on chain at deploy.')
   }
 
   const shareholders = [
@@ -298,6 +342,17 @@ async function prepare(args: DeployArgs, item: PreparedTx) {
   return latest
 }
 
+export function simulationErrorText(label: string, err: unknown, logs?: string[] | null): string {
+  const text = `${JSON.stringify(err)} ${(logs ?? []).join(' ')}`
+  if (/insufficient|Attempt to debit/i.test(text)) {
+    return `${label} cannot run yet: the connected wallet does not have enough SOL for the first buy plus gas and rent. Top up SOL, then try again. Nothing was sent.`
+  }
+  if (/already in use|already exists/i.test(text)) {
+    return `${label} cannot run: this contract address or account already exists on chain. Search a new CA, then deploy again. Nothing was sent.`
+  }
+  return `${label} simulation did not pass, so nothing was sent and no wallet signature was asked. Check the token details, first buy amount, and wallet SOL balance, then simulate again.`
+}
+
 export async function simulateDeploy(args: DeployArgs): Promise<string> {
   const prepared = await build(args)
   const lines: string[] = []
@@ -309,11 +364,10 @@ export async function simulateDeploy(args: DeployArgs): Promise<string> {
     await prepare(args, item)
     const sim = await args.connection.simulateTransaction(item.tx!)
     if (sim.value.err) {
-      const logs = sim.value.logs?.slice(-8).join('\n') || ''
       if (index > 0 && prepared.length > 1) {
-        lines.push(`${item.label}: cannot fully simulate before the previous transaction is confirmed on chain. Simulation error: ${JSON.stringify(sim.value.err)}\n${logs}`)
+        lines.push(`${item.label}: runs after the previous step confirms on chain, so it is simulated again at deploy time before signing.`)
       } else {
-        throw new Error(`${item.label} simulation failed: ${JSON.stringify(sim.value.err)}\n${logs}`)
+        throw new Error(simulationErrorText(item.label, sim.value.err, sim.value.logs))
       }
     } else {
       lines.push(`${item.label}: simulation clean. Units used ${sim.value.unitsConsumed ?? 'unknown'}.`)
@@ -332,16 +386,16 @@ export async function deployToken(args: DeployArgs): Promise<string> {
     args.onStatus(`${step}${item.label}. Building and simulating...`)
     const latest = await prepare(args, item)
     const sim = await args.connection.simulateTransaction(item.tx!)
-    const dependentPool = prepared.length > 1 && item.label.includes('create pool')
-    if (sim.value.err && !dependentPool) {
-      throw new Error(`${item.label} simulation failed before signing: ${JSON.stringify(sim.value.err)}\n${sim.value.logs?.slice(-8).join('\n') || ''}`)
+    if (sim.value.err) {
+      throw new Error(simulationErrorText(item.label, sim.value.err, sim.value.logs))
     }
-    args.onStatus(`${step}${item.label}: simulation ${sim.value.err ? 'needs confirmed config first' : 'clean'}. Waiting for wallet signature...`)
+    args.onStatus(`${step}${item.label}: simulation clean. Waiting for wallet signature...`)
     const signed = await args.wallet.signTransaction!(item.tx!)
     const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
     args.onStatus(`${step}${item.label}: sent ${signature}. Waiting confirmation...`)
     await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
     signatures.push(`${item.label}: ${signature}`)
+    args.onStepConfirmed?.(item.label, signature)
   }
   return `Deploy confirmed.\nMint: ${args.mint.publicKey.toBase58()}\n${signatures.join('\n')}`
 }
