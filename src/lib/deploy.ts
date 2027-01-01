@@ -6,12 +6,12 @@ import {
 } from '@meteora-ag/dynamic-bonding-curve-sdk'
 import { OnlinePumpSdk, PUMP_SDK, getBuyTokenAmountFromSolAmount } from '@pump-fun/pump-sdk'
 import {
-  ComputeBudgetProgram, Connection, Keypair, LAMPORTS_PER_SOL, PublicKey,
+  Connection, Keypair, LAMPORTS_PER_SOL, PublicKey,
   Transaction, type TransactionInstruction,
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
-import type { LaunchForm } from './types'
-import { signerFromSeed, type MintSigner } from './mintSigner'
+import type { LaunchForm } from './types.ts'
+import { signerFromSeed, type MintSigner } from './mintSigner.ts'
 import { confirmSignature } from './rpc.ts'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
@@ -24,7 +24,32 @@ export interface DeployArgs {
   onStatus: (message: string) => void
 }
 
-interface PreparedTx { label: string; tx: Transaction; signers: MintSigner[] }
+interface PreparedTx {
+  label: string
+  signers: MintSigner[]
+  tx?: Transaction
+  // Lazy steps are built only after the previous step is confirmed on chain,
+  // for example a pump.fun first buy that needs the bonding curve account
+  // the create step just made.
+  buildTx?: () => Promise<Transaction>
+}
+
+// Solana packet limit. A legacy transaction larger than this cannot be sent.
+export const MAX_TX_BYTES = 1232
+
+export function serializedTxSize(tx: Transaction, payer: PublicKey): number {
+  const probe = new Transaction()
+  probe.add(...tx.instructions)
+  probe.feePayer = payer
+  probe.recentBlockhash = tx.recentBlockhash || '11111111111111111111111111111111'
+  try {
+    return probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length
+  } catch (error) {
+    const match = /Transaction too large: (\d+)/.exec(error instanceof Error ? error.message : '')
+    if (match) return Number(match[1])
+    throw error
+  }
+}
 
 function optionalPublicKey(value: string | undefined, label: string) {
   if (!value?.trim()) return null
@@ -142,26 +167,9 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
 async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx[]> {
   const { connection, form, mint } = args
   const buySol = Number(form.initialBuySol || 0)
-  const instructions: TransactionInstruction[] = [ComputeBudgetProgram.setComputeUnitLimit({ units: 500_000 })]
-
-  if (buySol > 0) {
-    const online = new OnlinePumpSdk(connection)
-    const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()])
-    const solAmount = new BN(Math.floor(buySol * LAMPORTS_PER_SOL))
-    const amount = getBuyTokenAmountFromSolAmount({
-      global, feeConfig, mintSupply: null, bondingCurve: null,
-      amount: solAmount, quoteMint: NATIVE_MINT,
-    })
-    instructions.push(...await PUMP_SDK.createV2AndBuyInstructions({
-      global, mint: mint.publicKey, name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(),
-      uri: form.metadataUri.trim(), creator: payer, user: payer, amount, solAmount, mayhemMode: false,
-    }))
-  } else {
-    instructions.push(await PUMP_SDK.createV2Instruction({
-      mint: mint.publicKey, name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(),
-      uri: form.metadataUri.trim(), creator: payer, user: payer, mayhemMode: false,
-    }))
-  }
+  const name = form.name.trim()
+  const symbol = form.symbol.trim().toUpperCase()
+  const uri = form.metadataUri.trim()
 
   const vault = optionalPublicKey(import.meta.env.VITE_NOXARA_VAULT, 'VITE_NOXARA_VAULT')
   const unsupported = form.split.buybackBurn + form.split.holderRewards
@@ -183,16 +191,90 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
     merged.set(key, { address: item.address, shareBps: (old?.shareBps || 0) + item.shareBps })
   }
   const finalShareholders = [...merged.values()]
+  // Creator 100% needs no fee sharing config at all. Anything else gets its
+  // own transaction after create: create plus buy plus sharing config is
+  // about 1621 bytes, far over the 1232 byte packet limit Nas hit.
   const needsSharing = finalShareholders.length > 1 || finalShareholders[0]?.address.toBase58() !== payer.toBase58()
-  if (needsSharing) {
-    instructions.push(await PUMP_SDK.createFeeSharingConfig({ creator: payer, mint: mint.publicKey, pool: null }))
-    instructions.push(await PUMP_SDK.updateFeeShares({
-      authority: payer, mint: mint.publicKey, currentShareholders: [payer],
-      newShareholders: finalShareholders, bondingCurveComplete: false,
-    }))
+
+  const steps: PreparedTx[] = []
+  // No ComputeBudget instruction here. It costs about 40 bytes (a new
+  // program account key plus overhead) and pushed Nas's create plus buy
+  // from 1207 to 1247 bytes, over the limit. Default compute is enough:
+  // the same transaction simulated at about 193k units.
+  if (buySol > 0) {
+    const online = new OnlinePumpSdk(connection)
+    const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()])
+    const solAmount = new BN(Math.floor(buySol * LAMPORTS_PER_SOL))
+    const amount = getBuyTokenAmountFromSolAmount({
+      global, feeConfig, mintSupply: null, bondingCurve: null,
+      amount: solAmount, quoteMint: NATIVE_MINT,
+    })
+    const createBuyIx = await PUMP_SDK.createV2AndBuyInstructions({
+      global, mint: mint.publicKey, name, symbol, uri,
+      creator: payer, user: payer, amount, solAmount, mayhemMode: false,
+    })
+    const combined = new Transaction().add(...createBuyIx)
+    if (serializedTxSize(combined, payer) <= MAX_TX_BYTES) {
+      steps.push({ label: 'pump.fun create token and first buy', tx: combined, signers: [mint] })
+    } else {
+      // Long name or metadata URI pushed create plus buy over the limit.
+      // Split it: create first, then the first buy as its own transaction
+      // built from the live bonding curve after create confirms.
+      const createIx = await PUMP_SDK.createV2Instruction({
+        mint: mint.publicKey, name, symbol, uri,
+        creator: payer, user: payer, mayhemMode: false,
+      })
+      steps.push({ label: 'pump.fun create token', tx: new Transaction().add(createIx), signers: [mint] })
+      steps.push({
+        label: 'pump.fun first buy',
+        signers: [],
+        buildTx: async () => {
+          const mintInfo = await connection.getParsedAccountInfo(mint.publicKey, 'confirmed')
+          if (!mintInfo.value) throw new Error('Token was created but its mint account is not readable yet. Wait a few seconds, then buy from the Trade menu.')
+          const tokenProgram = mintInfo.value.owner
+          const supplyText = (mintInfo.value.data as { parsed?: { info?: { supply?: string } } }).parsed?.info?.supply
+          const [liveGlobal, liveFeeConfig, state] = await Promise.all([
+            online.fetchGlobal(), online.fetchFeeConfig(),
+            online.fetchBuyState(mint.publicKey, payer, tokenProgram),
+          ])
+          const expected = getBuyTokenAmountFromSolAmount({
+            global: liveGlobal, feeConfig: liveFeeConfig,
+            mintSupply: supplyText ? new BN(supplyText) : null,
+            bondingCurve: state.bondingCurve, amount: solAmount, quoteMint: NATIVE_MINT,
+          })
+          const minimum = expected.mul(new BN(95)).div(new BN(100))
+          const buyIx = await PUMP_SDK.buyInstructions({
+            global: liveGlobal,
+            bondingCurveAccountInfo: state.bondingCurveAccountInfo,
+            bondingCurve: state.bondingCurve,
+            associatedUserAccountInfo: state.associatedUserAccountInfo,
+            mint: mint.publicKey, user: payer,
+            amount: minimum, solAmount, slippage: 0, tokenProgram,
+          })
+          return new Transaction().add(...buyIx)
+        },
+      })
+    }
+  } else {
+    const createIx = await PUMP_SDK.createV2Instruction({
+      mint: mint.publicKey, name, symbol, uri,
+      creator: payer, user: payer, mayhemMode: false,
+    })
+    steps.push({ label: 'pump.fun create token', tx: new Transaction().add(createIx), signers: [mint] })
   }
 
-  return [{ label: 'pump.fun create token', tx: new Transaction().add(...instructions), signers: [mint] }]
+  if (needsSharing) {
+    const sharingIx: TransactionInstruction[] = [
+      await PUMP_SDK.createFeeSharingConfig({ creator: payer, mint: mint.publicKey, pool: null }),
+      await PUMP_SDK.updateFeeShares({
+        authority: payer, mint: mint.publicKey, currentShareholders: [payer],
+        newShareholders: finalShareholders, bondingCurveComplete: false,
+      }),
+    ]
+    steps.push({ label: 'pump.fun set fee sharing', tx: new Transaction().add(...sharingIx), signers: [] })
+  }
+
+  return steps
 }
 
 async function build(args: DeployArgs): Promise<PreparedTx[]> {
@@ -203,10 +285,16 @@ async function build(args: DeployArgs): Promise<PreparedTx[]> {
 
 async function prepare(args: DeployArgs, item: PreparedTx) {
   const payer = args.wallet.publicKey!
+  const tx = item.tx ?? await item.buildTx!()
+  item.tx = tx
+  const size = serializedTxSize(tx, payer)
+  if (size > MAX_TX_BYTES) {
+    throw new Error(`${item.label} is too large to send in one transaction (${size} bytes, limit ${MAX_TX_BYTES}). Shorten the token name or metadata URI, then try again. Nothing was sent.`)
+  }
   const latest = await args.connection.getLatestBlockhash('confirmed')
-  item.tx.feePayer = payer
-  item.tx.recentBlockhash = latest.blockhash
-  for (const signer of item.signers) item.tx.addSignature(signer.publicKey, Buffer.from(signer.sign(item.tx.serializeMessage())))
+  tx.feePayer = payer
+  tx.recentBlockhash = latest.blockhash
+  for (const signer of item.signers) tx.addSignature(signer.publicKey, Buffer.from(signer.sign(tx.serializeMessage())))
   return latest
 }
 
@@ -214,12 +302,16 @@ export async function simulateDeploy(args: DeployArgs): Promise<string> {
   const prepared = await build(args)
   const lines: string[] = []
   for (const [index, item] of prepared.entries()) {
+    if (item.buildTx && index > 0) {
+      lines.push(`${item.label}: runs as its own transaction after the previous step confirms, so it cannot be simulated before deploy.`)
+      continue
+    }
     await prepare(args, item)
-    const sim = await args.connection.simulateTransaction(item.tx)
+    const sim = await args.connection.simulateTransaction(item.tx!)
     if (sim.value.err) {
       const logs = sim.value.logs?.slice(-8).join('\n') || ''
       if (index > 0 && prepared.length > 1) {
-        lines.push(`${item.label}: cannot fully simulate before the config transaction is confirmed on chain. Simulation error: ${JSON.stringify(sim.value.err)}\n${logs}`)
+        lines.push(`${item.label}: cannot fully simulate before the previous transaction is confirmed on chain. Simulation error: ${JSON.stringify(sim.value.err)}\n${logs}`)
       } else {
         throw new Error(`${item.label} simulation failed: ${JSON.stringify(sim.value.err)}\n${logs}`)
       }
@@ -235,17 +327,19 @@ export async function simulateDeploy(args: DeployArgs): Promise<string> {
 export async function deployToken(args: DeployArgs): Promise<string> {
   const prepared = await build(args)
   const signatures: string[] = []
-  for (const item of prepared) {
+  for (const [index, item] of prepared.entries()) {
+    const step = prepared.length > 1 ? `Step ${index + 1} of ${prepared.length}: ` : ''
+    args.onStatus(`${step}${item.label}. Building and simulating...`)
     const latest = await prepare(args, item)
-    const sim = await args.connection.simulateTransaction(item.tx)
+    const sim = await args.connection.simulateTransaction(item.tx!)
     const dependentPool = prepared.length > 1 && item.label.includes('create pool')
     if (sim.value.err && !dependentPool) {
       throw new Error(`${item.label} simulation failed before signing: ${JSON.stringify(sim.value.err)}\n${sim.value.logs?.slice(-8).join('\n') || ''}`)
     }
-    args.onStatus(`${item.label}: simulation ${sim.value.err ? 'needs confirmed config first' : 'clean'}. Waiting for wallet signature...`)
-    const signed = await args.wallet.signTransaction!(item.tx)
+    args.onStatus(`${step}${item.label}: simulation ${sim.value.err ? 'needs confirmed config first' : 'clean'}. Waiting for wallet signature...`)
+    const signed = await args.wallet.signTransaction!(item.tx!)
     const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
-    args.onStatus(`${item.label}: sent ${signature}. Waiting confirmation...`)
+    args.onStatus(`${step}${item.label}: sent ${signature}. Waiting confirmation...`)
     await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
     signatures.push(`${item.label}: ${signature}`)
   }

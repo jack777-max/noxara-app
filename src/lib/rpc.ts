@@ -95,6 +95,9 @@ export function humanizeRpcError(error: unknown): string {
   ) {
     return 'The Solana network is busy right now and did not answer. Wait a few seconds, then tap again. If you already signed in your wallet, check wallet activity first so you do not send twice.'
   }
+  if (/transaction too large/i.test(message)) {
+    return 'That transaction was too large to send in one piece. Refresh the page and try again, the deploy now splits into smaller steps automatically. Nothing was sent.'
+  }
   if (/blockhash not found|block height exceeded/i.test(message)) {
     return 'The transaction expired before it landed. Tap again to rebuild it with a fresh blockhash.'
   }
