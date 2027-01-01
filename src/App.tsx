@@ -404,7 +404,7 @@ export default function App(){
     <input aria-label="Suffix" value={suffix} maxLength={4} placeholder="suffix" disabled={searching} onChange={e=>setSuffix(e.target.value)}/>
     <button className="btn" type="submit" disabled={searching}>{searching?'Finding...':'Find it'}</button>
    </form>
-   <p className="muted suffixHint">Max 4 letters</p>
+   <p className="muted suffixHint">Max 4 letters, prefix or suffix</p>
    {homeFind&&<p className="muted">{searching?`Finding your address… ${checked.toLocaleString()} checked · ${speed.toLocaleString()}/sec`:searchStatus}{mintAddress&&!searching?<><br/><code>{mintAddress}</code></>:null}</p>}
    <div className="actions"><button className="btn secondary" onClick={()=>go('coins')}>Coins</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
    </div>
