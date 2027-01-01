@@ -4,23 +4,22 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-export default async function handler(req: Request) {
-  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
-  const jwt = process.env.PINATA_JWT
-  if (!jwt) return json({ error: 'PINATA_JWT is not set on the server. Add it in Vercel env, or paste a metadata URI manually.' }, 501)
+const UPLOAD_ERROR = 'Image upload failed. Try a smaller image under 5 MB, or paste a metadata URI in Advanced.'
 
-  const form = await req.formData()
-  const image = form.get('image')
-  if (!(image instanceof File)) return json({ error: 'Image file is required.' }, 400)
+function gatewayUri(uri: string) {
+  // ipfs.io blocks some regions, the Pinata gateway serves the same CID.
+  return uri.replace('https://ipfs.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/')
+}
 
+async function uploadViaPinata(jwt: string, form: FormData, image: File) {
   const pinFile = new FormData()
   pinFile.append('file', image)
   pinFile.append('pinataMetadata', JSON.stringify({ name: `noxara-${Date.now()}-${image.name}` }))
   const fileRes = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
     method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: pinFile,
   })
-  const fileData = await fileRes.json().catch(() => ({}))
-  if (!fileRes.ok || !fileData.IpfsHash) return json({ error: 'Pinata image upload failed.' }, 502)
+  const fileData = await fileRes.json().catch(() => ({})) as { IpfsHash?: string }
+  if (!fileRes.ok || !fileData.IpfsHash) throw new Error('pinata image')
 
   const imageUri = `https://gateway.pinata.cloud/ipfs/${fileData.IpfsHash}`
   let bannerUri = ''
@@ -32,8 +31,8 @@ export default async function handler(req: Request) {
     const bannerRes = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
       method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: pinBanner,
     })
-    const bannerData = await bannerRes.json().catch(() => ({}))
-    if (!bannerRes.ok || !bannerData.IpfsHash) return json({ error: 'Pinata banner upload failed.' }, 502)
+    const bannerData = await bannerRes.json().catch(() => ({})) as { IpfsHash?: string }
+    if (!bannerRes.ok || !bannerData.IpfsHash) throw new Error('pinata banner')
     bannerUri = `https://gateway.pinata.cloud/ipfs/${bannerData.IpfsHash}`
   }
   const metadata = {
@@ -47,14 +46,60 @@ export default async function handler(req: Request) {
     telegram: String(form.get('telegram') || ''),
     properties: { files: [{ uri: imageUri, type: image.type || 'image/png' }], category: 'image' },
   }
-
   const jsonRes = await fetch('https://api.pinata.cloud/pinning/pinJSONToIPFS', {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}`, 'content-type': 'application/json' },
     body: JSON.stringify({ pinataContent: metadata, pinataMetadata: { name: `noxara-${metadata.symbol || 'token'}-metadata` } }),
   })
-  const jsonData = await jsonRes.json().catch(() => ({}))
-  if (!jsonRes.ok || !jsonData.IpfsHash) return json({ error: 'Pinata metadata upload failed.' }, 502)
+  const jsonData = await jsonRes.json().catch(() => ({})) as { IpfsHash?: string }
+  if (!jsonRes.ok || !jsonData.IpfsHash) throw new Error('pinata metadata')
+  return { uri: `https://gateway.pinata.cloud/ipfs/${jsonData.IpfsHash}`, image: imageUri }
+}
 
-  return json({ uri: `https://gateway.pinata.cloud/ipfs/${jsonData.IpfsHash}`, image: imageUri })
+/** Keyless IPFS metadata upload. The old pump.fun /api/ipfs endpoint is dead
+ * (404, verified 1 Jan 2027); pump-api.com serves the same form shape without
+ * a key and pins real IPFS metadata readable through public gateways. */
+async function uploadKeyless(form: FormData, image: File) {
+  const body = new FormData()
+  body.append('file', image)
+  body.append('name', String(form.get('name') || 'Token'))
+  body.append('symbol', String(form.get('symbol') || 'TOKEN'))
+  body.append('description', String(form.get('description') || ''))
+  body.append('twitter', String(form.get('twitter') || ''))
+  body.append('telegram', String(form.get('telegram') || ''))
+  body.append('website', String(form.get('website') || ''))
+  body.append('showName', 'true')
+  const res = await fetch('https://pump-api.com/api/ipfs', { method: 'POST', body })
+  const data = await res.json().catch(() => ({})) as {
+    metadataUri?: string
+    metadata?: { image?: string }
+  }
+  if (!res.ok || !data.metadataUri) throw new Error('keyless upload')
+  return {
+    uri: gatewayUri(data.metadataUri),
+    image: data.metadata?.image ? gatewayUri(data.metadata.image) : '',
+  }
+}
+
+export default async function handler(req: Request) {
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+  const form = await req.formData().catch(() => null)
+  if (!form) return json({ error: UPLOAD_ERROR }, 400)
+  const image = form.get('image')
+  if (!(image instanceof File) || image.size === 0) {
+    return json({ error: 'Choose a logo image first, or paste a metadata URI in Advanced.' }, 400)
+  }
+  if (image.size > 5 * 1024 * 1024) {
+    return json({ error: 'Logo image is over 5 MB. Choose a smaller image.' }, 400)
+  }
+  if (image.type && !image.type.startsWith('image/')) {
+    return json({ error: 'Logo must be an image file.' }, 400)
+  }
+  try {
+    const jwt = process.env.PINATA_JWT
+    const result = jwt ? await uploadViaPinata(jwt, form, image) : await uploadKeyless(form, image)
+    return json(result)
+  } catch {
+    return json({ error: UPLOAD_ERROR }, 502)
+  }
 }

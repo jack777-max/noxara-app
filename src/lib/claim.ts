@@ -55,7 +55,9 @@ export function loadLaunchRecords(storage: Pick<Storage, 'getItem'> | null): Lau
     if (!Array.isArray(parsed)) return []
     return parsed.filter((r): r is LaunchRecord =>
       r && typeof r.mint === 'string' && (r.route === 'meteora' || r.route === 'pump')
-      && typeof r.wallet === 'string' && typeof r.deployedAt === 'number')
+      && typeof r.wallet === 'string' && typeof r.deployedAt === 'number'
+      // Never show seeded example tokens, the list starts empty for real users.
+      && r.symbol !== 'EXMP' && r.name !== 'Example Coin')
   } catch { return [] }
 }
 

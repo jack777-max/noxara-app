@@ -14,7 +14,7 @@ export async function uploadMetadata(form: LaunchForm, image: File, banner?: Fil
   const response = await fetch('/api/metadata', { method: 'POST', body })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    throw new Error(data.error || 'Metadata upload failed. Set PINATA_JWT on the server or paste a metadata URI manually.')
+    throw new Error(data.error || 'Image upload failed. Try a smaller image under 5 MB, or paste a metadata URI in Advanced.')
   }
   if (!data.uri) throw new Error('Metadata upload returned no URI.')
   return data.uri
