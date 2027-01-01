@@ -81,7 +81,7 @@ export function parseCoinPath(pathname: string): string | null {
 }
 
 export function fmtUsd(v: number | null): string {
-  if (v === null) return 'Not available yet'
+  if (v === null) return '—'
   if (v > 0 && v < 0.01) return `$${v.toPrecision(3)}`
   return `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 }

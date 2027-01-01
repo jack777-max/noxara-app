@@ -13,7 +13,7 @@ const m = pairToMarket(pairs[1])
 assert.equal(m.marketCapUsd, 2000)
 assert.equal(m.imageUrl, 'https://x/y.png')
 assert.ok(chartEmbedUrl('P2').includes('dexscreener.com/solana/P2?embed=1'))
-assert.equal(fmtUsd(null), 'Not available yet')
+assert.equal(fmtUsd(null), '—')
 const nas = '6d6dJ8u55HYT4JZHPD4rtLixRUZ7J6zGfiV4EX5zpump'
 assert.equal(coinPath(nas), `/coin/${nas}`)
 assert.equal(coinUrl(nas), `https://noxasol.fun/coin/${nas}`)

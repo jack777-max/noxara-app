@@ -16,6 +16,7 @@ import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
 import { humanizeRpcError } from './lib/rpc'
 import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
 import { buildCoinBoard, fetchBoardMarkets, type BoardCoin } from './lib/coinBoard'
+import { fetchTokenImage } from './lib/tokenImage'
 import { KNOWN_PLATFORM_COINS, PLATFORM_WALLET, checkPlatformFees, claimAllPlatformFees, mergePlatformCoins, totalClaimable, type PlatformFeeRow } from './lib/platform'
 
 const BOARD_SEED: Array<Omit<BoardCoin,'market'>> = [
@@ -76,7 +77,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
- const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState('')
+ const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState(''); const [coinImages,setCoinImages]=useState<Record<string,string>>({})
  const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [usdcBalance,setUsdcBalance]=useState<number|null>(null); const [holding,setHolding]=useState<number|null>(null); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [quoteBusy,setQuoteBusy]=useState(false); const [quoteTick,setQuoteTick]=useState(0); const quoteSeqRef=useRef(0); const [tradeMsg,setTradeMsg]=useState('');
  const [swapMarket,setSwapMarket]=useState<TokenMarket|null>(null); const [swapMarketMsg,setSwapMarketMsg]=useState('')
  const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
@@ -125,14 +126,15 @@ export default function App(){
  const board=useMemo(()=>buildCoinBoard(boardCoins),[boardCoins])
  useEffect(()=>{
    if(section!=='coins')return
-   let live=true; setBoardMsg('Reading live market data from DexScreener...')
+   let live=true; setBoardMsg('Reading...')
    fetchBoardMarkets(boardCoins.map(c=>c.mint))
      .then(m=>{if(!live)return;setBoardMarkets(m);setBoardMsg('')})
-     .catch(()=>{if(live)setBoardMsg('Live market data could not be read right now. Coins below still open, numbers fill in when DexScreener answers.')})
+     .catch(()=>{if(live)setBoardMsg('')})
    return ()=>{live=false}
    // eslint-disable-next-line react-hooks/exhaustive-deps
  },[section,launches])
 
+ useEffect(()=>{if(section!=='coins'&&section!=='token')return;let live=true;const mints=section==='token'&&detailMint?[detailMint]:boardCoins.map(c=>c.mint);mints.filter(m=>m&&!coinImages[m]).forEach(m=>{fetchTokenImage(connection,m).then(img=>{if(live&&img)setCoinImages(prev=>prev[m]?prev:{...prev,[m]:img})}).catch(()=>{})});return()=>{live=false}},[section,detailMint,launches])
  const platformCoins=useMemo(()=>mergePlatformCoins(KNOWN_PLATFORM_COINS,launches),[launches])
  async function loadPlatform(){setPlatformBusy(true);setPlatformMsg('Reading platform fee on every Noxara coin on chain...');try{const [rows,gas]=await Promise.all([checkPlatformFees(connection,platformCoins),connection.getBalance(new PublicKey(PLATFORM_WALLET)).catch(()=>null)]);setPlatformRows(rows);setPlatformGas(gas);setPlatformMsg('')}catch(e){setPlatformMsg(humanizeClaimError(e))}finally{setPlatformBusy(false)}}
  useEffect(()=>{if(section!=='platform')return;loadPlatform();fetch('https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112').then(r=>r.json()).then(j=>{const pair=(j.pairs||[]).find((x:any)=>x.chainId==='solana'&&x.priceUsd);if(pair)setSolUsd(Number(pair.priceUsd))}).catch(()=>{})},[section,launches])
@@ -313,32 +315,25 @@ export default function App(){
  const boardCard=(c:BoardCoin)=>{
    const m=c.market; const ch=m?.priceChange24hPct??null
    const trend=ch===null||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'
-   return <div key={c.mint} className="coin">
-     <b>{m?.imageUrl&&<img className="coinLogo" src={m.imageUrl} alt=""/>}{c.name} <span>${c.symbol}</span></b>
-     <small>{c.route==='meteora'?'Meteora DBC':'pump.fun'} · deployer {short(c.wallet)}{m?.pairCreatedAt?` · ${new Date(m.pairCreatedAt).toLocaleDateString()}`:''}</small>
-     {m?<div className="coinStats">
-       <div><b className={trend}>{fmtUsd(m.priceUsd)}</b><span>Price</span></div>
-       <div><b className={trend}>{fmtUsd(m.marketCapUsd)}</b><span>Market cap</span></div>
-       <div><b className={trend}>{fmtUsd(m.volume24hUsd)}</b><span>24h volume</span></div>
-       <div><b className={trend}>{ch===null?'Not available yet':`${ch>0?'+':''}${ch.toFixed(2)}%`}</b><span>24h change{m.txns24h!==null?` · ${m.txns24h} trades`:''}</span></div>
-     </div>:<small>Market data not indexed on DexScreener yet.</small>}
-     <code>{c.mint}</code>
-     <div className="actions"><button className="btn" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:m?.imageUrl||''})}>Open coin</button>
-     <a className="btn secondary" href={m?.pairUrl||`https://dexscreener.com/solana/${c.mint}`} target="_blank" rel="noreferrer">DexScreener</a></div>
-   </div>
+   const img=coinImages[c.mint]||m?.imageUrl||''
+   return <button key={c.mint} className="coinRow" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:img})}>
+     {img?<img className="coinLogoBig" src={img} alt=""/>:<span className="coinLogoBig coinLogoFallback">{c.symbol.slice(0,1)}</span>}
+     <span className="coinMain"><b>{c.name}</b><small>${c.symbol} · {c.route==='meteora'?'Meteora':'pump.fun'}</small></span>
+     <span className="coinNums"><b>{fmtUsd(m?.marketCapUsd??null)}</b><small>MC · Vol {fmtUsd(m?.volume24hUsd??null)} · <span className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</span></small></span>
+   </button>
  }
  const boardSection=(title:string,coins:BoardCoin[],empty:string)=><>
    <h3>{title}</h3>
-   {coins.length>0?<div className="coinGrid">{coins.map(boardCard)}</div>:<div className="empty">{empty}</div>}
+   {coins.length>0?<div className="coinList">{coins.map(boardCard)}</div>:<div className="empty">{empty}</div>}
  </>
  const swapPanel=<div className="swapPanel"><h3>Swap · Buy / Sell</h3>
-   <label>Token contract address (mint CA)</label>
+   <label>Token CA</label>
    <input value={tradeMint} placeholder="Paste token CA" onChange={e=>{setTradeMint(e.target.value);setTradeQuote(null)}}/>
    <div className="routeGrid">{(['buy','sell'] as TradeSide[]).map(side=><button key={side} className={`route ${tradeSide===side?'active':''}`} onClick={()=>{setTradeSide(side);setTradeQuote(null)}}><b>{side==='buy'?'Buy':'Sell'}</b></button>)}</div>
-   <div className="currencyRow"><span>Pay / receive</span>{(['SOL','USDC'] as TradeCurrency[]).map(c=><button key={c} className={`currencyBtn ${tradeCurrency===c?'active':''}`} onClick={()=>{setTradeCurrency(c);setTradeQuote(null)}}>{c}</button>)}<small>{tradeCurrency==='USDC'?'USDC routes through Jupiter into the SOL curve.':'Best sell route, curve or Jupiter, sell all included.'}</small></div>
-   <div className="grid2"><div><label>{tradeSide==='buy'?`Pay with · amount ${tradeCurrency}`:'Sell · amount tokens'}</label><input inputMode="decimal" value={tradeAmount} onChange={e=>setTradeAmount(e.target.value)}/>
+   <div className="currencyRow"><span>Pay / receive</span>{(['SOL','USDC'] as TradeCurrency[]).map(c=><button key={c} className={`currencyBtn ${tradeCurrency===c?'active':''}`} onClick={()=>{setTradeCurrency(c);setTradeQuote(null)}}>{c}</button>)}</div>
+   <div className="grid2"><div><label>{tradeSide==='buy'?`Amount ${tradeCurrency}`:'Amount tokens'}</label><input inputMode="decimal" value={tradeAmount} onChange={e=>setTradeAmount(e.target.value)}/>
    <div className="presetRow percentRow">{[10,25,50,75,100].map(pct=><button key={pct} className="presetBtn" onClick={()=>applyPercent(pct)}>{pct}%</button>)}</div>
-   <small className="percentNote">{!address?'Connect wallet, presets use your balance and holding.':tradeSide==='buy'?`Balance ${tradeCurrency==='SOL'?(balance===null?'reading...':`${balance.toFixed(4)} SOL`):(usdcBalance===null?'reading...':`${usdcBalance.toFixed(2)} USDC`)}${tradeCurrency==='SOL'?' · 100% keeps 0.01 SOL for fees':''}`:`You hold ${holding===null?'reading...':`${holding.toLocaleString()} tokens`}`}</small></div>
+   <small className="percentNote">{!address?'Connect wallet':tradeSide==='buy'?`Balance ${tradeCurrency==='SOL'?(balance===null?'reading...':`${balance.toFixed(4)} SOL`):(usdcBalance===null?'reading...':`${usdcBalance.toFixed(2)} USDC`)}${tradeCurrency==='SOL'?'':''}`:`You hold ${holding===null?'reading...':`${holding.toLocaleString()} tokens`}`}</small></div>
    <div><label>Slippage % · manual</label><input inputMode="decimal" placeholder="type % e.g. 2.5" aria-label="Slippage percent manual" value={tradeSlippage} onChange={e=>setTradeSlippage(e.target.value)}/>
    <div className="presetRow">{[0.5,1,3].map(v=><button key={v} className={`presetBtn ${parseSolAmount(tradeSlippage)===v?'active':''}`} onClick={()=>setTradeSlippage(String(v))}>{v}%</button>)}</div></div></div>
    <div className="receiveLine"><span>You receive</span><b>{tradeQuote?(tradeQuote.side==='buy'?`${unitsToDecimal(tradeQuote.amountOut,tradeQuote.tokenDecimals)} tokens`:`${tradeQuote.currency==='USDC'?unitsToDecimal(tradeQuote.amountOut,6):lamportsToSol(tradeQuote.amountOut)} ${tradeQuote.currency}`):(quoteBusy?'quoting...':!tradeMint.trim()?'paste token CA':!(parseSolAmount(tradeAmount)>0)?'enter amount':'quote unavailable')}</b></div>
@@ -372,11 +367,11 @@ export default function App(){
     {['Market','Create','Account'].map(group=><div key={group}><div className="drawerGroup">{group}</div>{menu.filter(m=>m.group===group).map(m=>m.id==='x'
       ?<button key={m.id} className="drawerItem disabled" disabled><i>{m.icon}</i>X<small>handle not announced yet</small></button>
       :<button key={m.id} className={`drawerItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.label}</button>)}</div>)}
-    <p className="muted small">Launch on Solana. Creator fees routed by Fee Autopilot.</p>
+    
   </aside></>}
 
   {walletOpen&&<div className="modalScrim" onClick={()=>setWalletOpen(false)}><div className="walletModal" onClick={e=>e.stopPropagation()}>
-    <div className="row"><div><h2>All Wallets</h2><p className="muted small">The wallet you opened Noxara with appears first.</p></div><button className="iconBtn" onClick={()=>setWalletOpen(false)}>×</button></div>
+    <div className="row"><div><h2>All Wallets</h2></div><button className="iconBtn" onClick={()=>setWalletOpen(false)}>×</button></div>
     <input placeholder="Search wallet" value={walletQuery} onChange={e=>setWalletQuery(e.target.value)}/>
     {walletMsg&&<p className="warn">{walletMsg}</p>}
     <div className="walletGrid">{walletRows.map(row=><button key={row.name} className={`walletTile ${row.detected?'detected':''}`} onClick={()=>connectWallet(row)}>
@@ -386,132 +381,126 @@ export default function App(){
   {section==='launch'&&<header className="hero">
    <div><div className="pill">Solana launchpad · noxasol.fun · Fee Autopilot</div>
    <h1>Launch.<br/>Then <span>autopilot.</span></h1>
-   <p className="lead">Pick your contract address, launch through Meteora or pump.fun, and decide exactly where creator fees go. All to creator, or split into buyback burn, holder rewards, treasury, and team.</p>
+   <p className="lead">Meteora or pump.fun. Creator fees on autopilot.</p>
    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find contract address</button><button className="btn secondary" onClick={()=>go('launch')}>Start launch</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
    <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span>Noxara platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
    <div className="card heroCard"><div className="kicker">Creator fee per $100k volume</div><div className="big">${(100000*fee.creatorPct/100).toLocaleString()}</div>
-   <p className="muted">{fee.label}. Trader pays {fee.traderPct}%. Creator gets {fee.creatorPct}% of volume on the curve.{form.route==='meteora'?' Noxara platform gets 0.312%.':''}</p>
+   <p className="muted">{fee.label} · Trader {fee.traderPct}% · Creator {fee.creatorPct}%{form.route==='meteora'?' · Noxara 0.312%':''}</p>
    <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
    <div className="legend">{splitMeta.map(s=><div key={s.key}><span><i className="dot" style={{background:s.color}}/>{s.label}</span><b>{form.split[s.key]}%</b></div>)}</div></div>
   </header>}
 
   {section==='swap'&&<section id="swap" className="card"><div className="kicker">Swap</div><h2>Buy and sell</h2>
-   <p className="muted">Trade tokens on their Meteora DBC pool or pump.fun bonding curve. Paste the token CA, the chart loads here, the quote fills in automatically, simulation runs before your wallet signs.</p>
+   
    {tradeMint.trim()&&<>{swapMarket&&<div className="row"><div><h3>{swapMarket.name} <span className="purple">${swapMarket.symbol}</span></h3><p className="muted">{swapMarket.dexId} · Price {fmtUsd(swapMarket.priceUsd)} · Market cap {fmtUsd(swapMarket.marketCapUsd)} · 24h volume {fmtUsd(swapMarket.volume24hUsd)}</p></div></div>}
    {swapMarket?.pairAddress
      ?<iframe key={swapMarket.pairAddress} className="chartFrame" title="DexScreener chart" src={chartEmbedUrl(swapMarket.pairAddress)} loading="lazy"/>
      :swapMarketMsg&&<div className="empty">{swapMarketMsg}</div>}</>}
-   {swapPanel}
-   <h3>Route fee preview</h3>
-   <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%{r==='meteora'?' · Platform 0.312%':''}</p></button>)}</div>
-   <label>Trading volume USD</label><input type="number" value={volume} onChange={e=>setVolume(Number(e.target.value||0))}/>
-   <div className="result">Trader fees ${ (volume*fee.traderPct/100).toLocaleString(undefined,{maximumFractionDigits:2}) } · Creator ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}{form.route==='meteora'?` · Noxara platform $${platformFee.toLocaleString(undefined,{maximumFractionDigits:2})}`:''}</div>
-   <p className="muted small">Fee preview uses curve fees before graduation. Graduated pump.fun coins trade on PumpSwap, not the curve.</p></section>}
+   {swapPanel}</section>}
 
 
 
   {section==='coins'&&<section id="coins" className="card"><div className="kicker">Coins</div><h2>Coins</h2>
-   <p className="muted">Coins launched through Noxara, sorted like Pons and pump.fun. Numbers are live from DexScreener.</p>
+   
    {boardMsg&&<p className="muted">{boardMsg}</p>}
-   {board.king&&<><h3>King of the hill</h3><div className="coinGrid kingGrid">{boardCard(board.king)}</div></>}
-   {boardSection('New',board.newest,'No coin launched through Noxara yet.')}
-   {boardSection('Volume',board.volume,'No coin with 24h volume yet.')}
-   {boardSection('Active',board.active,'No coin with trades in the last 24h yet.')}
-   <h3>Find a Solana coin</h3>
+   {board.king&&<><h3>King of the hill</h3><div className="coinList">{boardCard(board.king)}</div></>}
+   {boardSection('New',board.newest,'No coin yet.')}
+   {boardSection('Volume',board.volume,'No volume yet.')}
+   {boardSection('Active',board.active,'No trades yet.')}
+   <h3>Search</h3>
    <div className="searchRow"><input placeholder="Name, ticker, or contract address" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
-   <p className="muted">{coinMsg}</p><div className="coinGrid">{coins.map((p:any)=><div key={p.pairAddress} className="coin"><b>{p.baseToken?.name} <span>${p.baseToken?.symbol}</span></b><small>{p.dexId} · liquidity ${Number(p.liquidity?.usd||0).toLocaleString()} · 24h volume ${Number(p.volume?.h24||0).toLocaleString()}</small><code>{p.baseToken?.address}</code><div className="actions"><button className="btn" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>Open coin · Swap</button><a className="btn secondary" href={p.url} target="_blank" rel="noreferrer">DexScreener</a></div></div>)}</div>
+   <p className="muted">{coinMsg}</p><div className="coinGrid">{coins.map((p:any)=><div key={p.pairAddress} className="coin"><b>{p.info?.imageUrl&&<img className="coinLogo" src={p.info.imageUrl} alt=""/>}{p.baseToken?.name} <span>${p.baseToken?.symbol}</span></b><small>{p.dexId} · liquidity ${Number(p.liquidity?.usd||0).toLocaleString()} · 24h volume ${Number(p.volume?.h24||0).toLocaleString()}</small><code>{p.baseToken?.address}</code><div className="actions"><button className="btn" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>Open coin · Swap</button><a className="btn secondary" href={p.url} target="_blank" rel="noreferrer">DexScreener</a></div></div>)}</div>
   </section>}
 
-  {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity contract address</h2>
-   <p className="muted">Search start, end, or both together. The search runs automatically in your browser and the mint secret is never sent to a server.</p>
-   <div className="grid2"><div><label>Prefix, start of CA (leave empty for any start)</label><input value={prefix} maxLength={4} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
-   <div><label>Suffix, end of CA (leave empty for any end)</label><input value={suffix} maxLength={4} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
-   <div className="result">Pattern {prefix.trim()||'…'}…{suffix.trim()||'…'} · Difficulty {difficulty} · {vanityLength} vanity characters · Expected about {Math.round(expected).toLocaleString()} attempts (case ignored) · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · Speed ${speed.toLocaleString()} addresses/sec · Estimated ${fmtEta(etaSeconds)}`:''}</div>
-   {<p className="warn">Max 4 vanity characters total, prefix plus suffix, so phones do not lag or close the app. 3 characters is usually found in seconds, 4 can take longer. Search keeps running until you press Stop, and the checked counter and speed above are live.</p>}
+  {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity CA</h2>
+   
+   <div className="grid2"><div><label>Prefix</label><input value={prefix} maxLength={4} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
+   <div><label>Suffix</label><input value={suffix} maxLength={4} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
+   <div className="result">{prefix.trim()||'…'}…{suffix.trim()||'…'} · {difficulty} · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · ${speed.toLocaleString()}/sec · ${fmtEta(etaSeconds)}`:''}</div>
+   <p className="warn">Max 4 characters.</p>
    <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
-   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No mint selected yet'}</div>
-   {mintAddress&&!searching&&<div className="nextPanel"><div className="kicker">Step 2 of 2</div><h3>Contract address ready</h3><p className="muted">Tap Launch this CA, then choose venue and pair, fill name, ticker, logo, banner, description, and website. This CA stays selected in preview.</p><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
+   <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No CA yet'}</div>
+   {mintAddress&&!searching&&<div className="nextPanel"><h3>CA ready</h3><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
   </section>}
 
   {section==='launch'&&<section id="launch">
-   <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch studio</h2><p className="muted">Four steps. Venue, pair, details, then review and sign. Your contract address stays in preview.</p></div>
+   <div className="sectionHead"><div className="kicker">Launch</div><h2>Launch</h2></div>
    <div className="steps">{['Venue','Pair','Details','Review & Sign'].map((label,i)=><button key={label} className={`step ${launchStep===i+1?'active':''}`} onClick={()=>setLaunchStep(i+1)}><b>{i+1}</b> {label}</button>)}</div>
    <div className="launchStack"><div className="card">
-    {launchStep===1&&<><h3>1. Choose venue</h3><p className="muted">Where the coin launches and where creator fees come from.</p>
+    {launchStep===1&&<><h3>1. Venue</h3>
      <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}%{r==='meteora'?' · Noxara 0.312%':''}</p></button>)}</div>
      <div className="actions"><button className="btn nextBtn" onClick={()=>setLaunchStep(2)}>Continue to Pair →</button></div></>}
-    {launchStep===2&&<><h3>2. Choose pair</h3><p className="muted">Quote asset traders buy with. SOL is live on both venues today.</p>
-     <div className="routeGrid">{['SOL','USDC','USDT'].map(q=><button key={q} disabled={q!=='SOL'} className={`route ${pair===q?'active':''}`} onClick={()=>setPair(q)}><b>{q}</b><p className="muted">{q==='SOL'?'Live pair for Meteora and pump.fun deploys':'Not live yet on Noxara deploy, shown so the choice is clear'}</p></button>)}</div>
+    {launchStep===2&&<><h3>2. Pair</h3>
+     <div className="routeGrid">{['SOL','USDC','USDT'].map(q=><button key={q} disabled={q!=='SOL'} className={`route ${pair===q?'active':''}`} onClick={()=>setPair(q)}><b>{q}</b><p className="muted">{q==='SOL'?'Live':'Coming soon'}</p></button>)}</div>
      <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(1)}>Back</button><button className="btn nextBtn" onClick={()=>{setLaunchStep(3);setTimeout(()=>document.getElementById('token-name')?.focus({preventScroll:true}),300)}}>Continue to Details →</button></div></>}
-    {launchStep===3&&<><h3>3. Token details</h3>
+    {launchStep===3&&<><h3>3. Details</h3>
     <label>Name</label><input id="token-name" value={form.name} placeholder="Token name" onChange={e=>patch({name:e.target.value})}/>
     <label>Ticker</label><input value={form.symbol} maxLength={10} placeholder="TICKER" onChange={e=>patch({symbol:e.target.value.toUpperCase()})}/>
     <label>Logo image</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setImageFile(f);setImagePreview(f?URL.createObjectURL(f):'')}}/>
     {imagePreview&&<div className="uploadPreview"><img className="logoThumb" src={imagePreview} alt="Selected logo preview"/><div><b>Logo selected</b><small>{imageFile?.name} · {(imageFile!.size/1024).toFixed(0)} KB</small></div></div>}
-    <label>Banner image (optional)</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setBannerFile(f);setBannerPreview(f?URL.createObjectURL(f):'')}}/>
+    <label>Banner</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setBannerFile(f);setBannerPreview(f?URL.createObjectURL(f):'')}}/>
     {bannerPreview&&<div className="uploadPreview banner"><img className="bannerThumb" src={bannerPreview} alt="Selected banner preview"/><div><b>Banner selected</b><small>{bannerFile?.name} · {(bannerFile!.size/1024).toFixed(0)} KB</small></div></div>}
-    <p className="muted small">Metadata is created automatically from your logo and banner when you deploy.</p>
-    <label>Description (optional)</label><textarea rows={2} value={form.description} placeholder="What is this token for?" onChange={e=>patch({description:e.target.value})}/>
+    
+    <label>Description</label><textarea rows={2} value={form.description} placeholder="Description" onChange={e=>patch({description:e.target.value})}/>
     <label>Website</label><input value={form.website} placeholder="https://your-site.com" onChange={e=>patch({website:e.target.value})}/>
-    <label>X / Twitter (optional)</label><input value={form.twitter} placeholder="https://x.com/yourhandle" onChange={e=>patch({twitter:e.target.value})}/>
-    <label>Telegram (optional)</label><input value={form.telegram} placeholder="https://t.me/yourgroup" onChange={e=>patch({telegram:e.target.value})}/>
+    <label>X</label><input value={form.twitter} placeholder="https://x.com/yourhandle" onChange={e=>patch({twitter:e.target.value})}/>
+    <label>Telegram</label><input value={form.telegram} placeholder="https://t.me/yourgroup" onChange={e=>patch({telegram:e.target.value})}/>
     <label>First buy SOL</label><input inputMode="decimal" value={form.initialBuySol} onChange={e=>patch({initialBuySol:e.target.value})}/>
-    <h3>Fee Autopilot</h3><p className="muted">Deployer chooses the split manually. Creator can take 100%, any bucket can be 0%.</p>
+    <h3>Fee Autopilot</h3>
     {splitMeta.map(sm=><SplitControl key={sm.key} label={sm.label} value={form.split[sm.key]} onChange={v=>setSplit(sm.key,v)}/>)}
     <p className={total===100?'ok':'error'}>Total {total}%</p>
-    <label>Treasury wallet (if treasury above 0%)</label><input value={form.treasuryWallet} onChange={e=>patch({treasuryWallet:e.target.value})}/>
-    <label>Team wallet (if team above 0%)</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/>
+    <label>Treasury wallet</label><input value={form.treasuryWallet} onChange={e=>patch({treasuryWallet:e.target.value})}/>
+    <label>Team wallet</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/>
     <details className="advanced"><summary>Advanced</summary>
-    <label>Metadata URI (only if you already have one)</label><input value={form.metadataUri} placeholder="Leave empty to create it from your image" onChange={e=>patch({metadataUri:e.target.value})}/>
+    <label>Metadata URI</label><input value={form.metadataUri} placeholder="Optional" onChange={e=>patch({metadataUri:e.target.value})}/>
     </details>
     <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(2)}>Back</button><button className="btn nextBtn" onClick={()=>setLaunchStep(4)}>Continue to Review →</button></div></>}
-    {launchStep===4&&<><h3>4. Review & sign</h3>
+    {launchStep===4&&<><h3>4. Review</h3>
      <div className="result">Venue {fee.label} · Pair {pair}<br/>Name {form.name||'(empty)'} · Ticker ${form.symbol||'(empty)'}<br/>First buy {form.initialBuySol||0} SOL · Creator wallet {address||'connect wallet first'}<br/>Fee Autopilot creator {form.split.creator}% · buyback burn {form.split.buybackBurn}% · holder rewards {form.split.holderRewards}% · treasury {form.split.treasury}% · team {form.split.team}%<br/>Trader fee {fee.traderPct}% · Creator {fee.creatorPct}% of volume{form.route==='meteora'?' · Noxara 0.312% of volume':''}</div>
-     {form.route==='meteora'&&form.split.creator<100&&<p className="warn small">Meteora pays creator fee to the creator wallet only today, the split executor is not live on this route yet. Set Creator to 100% in Details, or switch venue to pump.fun for treasury and team shares on chain.</p>}
-     {form.route==='pump'&&(form.split.buybackBurn>0||form.split.holderRewards>0)&&<p className="warn small">Buyback burn and holder rewards are not live on pump.fun yet. Set those buckets to 0 in Details, creator treasury and team shares are set on chain at deploy.</p>}
-     <p className="warn small">Simulation runs before signing. Deploy asks your connected wallet to sign. Nothing is sent by simulation.</p>
+     {form.route==='meteora'&&form.split.creator<100&&<p className="warn small">Meteora split not live yet. Creator must be 100%.</p>}
+     {form.route==='pump'&&(form.split.buybackBurn>0||form.split.holderRewards>0)&&<p className="warn small">Buyback burn and holder rewards not live yet. Set 0%.</p>}
+     
      <div className="actions"><button className="btn secondary" onClick={()=>setLaunchStep(3)}>Back</button><button className="btn secondary" disabled={busy} onClick={()=>run(true)}>Simulate deploy</button><button className="btn nextBtn" disabled={busy} onClick={()=>run(false)}>Deploy token</button><button className="btn secondary" onClick={downloadManifest}>Download manifest</button></div>
      <div className="result status">{status}</div></>}
    </div>
    <div className="card previewCard"><h3>Preview</h3>
     {bannerPreview&&<img className="bannerImg" src={bannerPreview} alt="Token banner preview"/>}
-    <div className="row">{imagePreview?<img className="previewImg" src={imagePreview} alt="Token preview"/>:<img className="previewImg" src="/logo.webp" alt="Noxara logo"/>}<div><div className="big">{form.name||'Token name'}</div><div className="purple">${form.symbol||'TICKER'} · {fee.label} · Pair {pair}</div><p className="muted">{form.description||'Your description will appear here.'}</p></div></div>
-    <label>Contract address</label><div className="result caPreview">{mintAddress?(()=>{const suf=suffix.trim();const pre=prefix.trim();const hlSuf=suf&&mintAddress.toLowerCase().endsWith(suf.toLowerCase());const hlPre=pre&&mintAddress.toLowerCase().startsWith(pre.toLowerCase());return <span>{hlPre?<mark>{mintAddress.slice(0,pre.length)}</mark>:null}{mintAddress.slice(hlPre?pre.length:0,hlSuf?mintAddress.length-suf.length:undefined)}{hlSuf?<mark>{mintAddress.slice(mintAddress.length-suf.length)}</mark>:null}</span>})():'No CA selected yet, find one in Search or a random mint is made at deploy.'}</div>
+    <div className="row">{imagePreview?<img className="previewImg" src={imagePreview} alt="Token preview"/>:<img className="previewImg" src="/logo.webp" alt="Noxara logo"/>}<div><div className="big">{form.name||'Token name'}</div><div className="purple">${form.symbol||'TICKER'} · {fee.label} · Pair {pair}</div><p className="muted">{form.description||''}</p></div></div>
+    <label>CA</label><div className="result caPreview">{mintAddress?(()=>{const suf=suffix.trim();const pre=prefix.trim();const hlSuf=suf&&mintAddress.toLowerCase().endsWith(suf.toLowerCase());const hlPre=pre&&mintAddress.toLowerCase().startsWith(pre.toLowerCase());return <span>{hlPre?<mark>{mintAddress.slice(0,pre.length)}</mark>:null}{mintAddress.slice(hlPre?pre.length:0,hlSuf?mintAddress.length-suf.length:undefined)}{hlSuf?<mark>{mintAddress.slice(mintAddress.length-suf.length)}</mark>:null}</span>})():'No CA selected'}</div>
     <div className="result">First buy {form.initialBuySol||0} SOL · Creator fee on ${volume.toLocaleString()} volume: ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
     <div className="bar">{splitMeta.map(sm=><div key={sm.key} style={{width:`${form.split[sm.key]}%`,background:sm.color}}/>)}</div>
-    <p className="muted small">Fee Autopilot split shown above. Website {form.website||'(none)'}</p>
+    
    </div></div>
   </section>}
 
-  {section==='fees'&&<section id="fees" className="grid2"><div className="card"><div className="kicker">Fees</div><h2>Fee Autopilot split</h2>
-   <p className="muted">Deployer chooses manually. Creator can take 100%. Any bucket can be 0%.</p>
+  {section==='fees'&&<section id="fees" className="grid2"><div className="card"><div className="kicker">Fees</div><h2>Fee Autopilot</h2>
    <div className="actions"><button className="btn secondary" onClick={()=>patch({split:{creator:100,buybackBurn:0,holderRewards:0,treasury:0,team:0}})}>100% creator</button><button className="btn secondary" onClick={()=>patch({split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10}})}>Balanced</button><button className="btn secondary" onClick={()=>patch({split:{creator:50,buybackBurn:50,holderRewards:0,treasury:0,team:0}})}>Burn heavy</button></div>
    {splitMeta.map(s=><SplitControl key={s.key} label={s.label} value={form.split[s.key]} onChange={v=>setSplit(s.key,v)}/>)}
    <p className={total===100?'ok':'error'}>Total {total}%</p>
    <label>Creator wallet</label><input value={address} placeholder="Connect wallet to auto-fill" readOnly/>
    <label>Treasury wallet</label><input value={form.treasuryWallet} onChange={e=>patch({treasuryWallet:e.target.value})}/>
    <label>Team wallet</label><input value={form.teamWallet} onChange={e=>patch({teamWallet:e.target.value})}/></div>
-   <div className="card"><h2>Where fees accumulate</h2><div className="feeTable">
-    <div><b>Meteora</b><span>Trader 3% · Creator 2.088% · Noxara 0.312%</span><p>Creator and platform fees accumulate in the token pool, then claim to creator wallet and Noxara platform wallet.</p></div>
-    <div><b>pump.fun</b><span>Trader 1.25% · Creator 0.3%</span><p>Creator fee accumulates in the pump.fun fee vault, then creator claims it.</p></div></div>
+   <div className="card"><h2>Fees</h2><div className="feeTable">
+    <div><b>Meteora</b><span>Trader 3% · Creator 2.088% · Noxara 0.312%</span></div>
+    <div><b>pump.fun</b><span>Trader 1.25% · Creator 0.3%</span></div></div>
     <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
     {splitMeta.map(s=><div className="legendLine" key={s.key}><span>{s.label}</span><b>${(creatorFee*form.split[s.key]/100).toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>)}
-    <p className="warn small">Honest status: split settings and manifest are live. Full automatic buyback, burn, and holder reward execution still needs the Noxara vault and keeper deployed and tested.</p></div></section>}
+    <p className="warn small">Buyback, burn, holder rewards not live yet.</p></div></section>}
 
-  {section==='lock'&&<section id="lock" className="card"><div className="kicker">Lock</div><h2>Lock planner</h2>
-   <div className="grid2"><div><label>Amount to lock, percent of supply</label><input type="number" value={lockAmount} onChange={e=>setLockAmount(e.target.value)}/></div>
-   <div><label>Lock duration, days</label><input type="number" value={lockDays} onChange={e=>setLockDays(e.target.value)}/></div></div>
-   <div className="result">Plan: lock {lockAmount||0}% until {lockDate}. Meteora migrated liquidity is permanently locked by route design.</div>
-   <p className="muted">Token lock execution is not connected yet, so Noxara will not pretend a lock transaction happened. Use this planner in your launch manifest until the lock route is deployed and tested.</p>
-   <button className="btn secondary" onClick={downloadManifest}>Save plan in manifest</button></section>}
+  {section==='lock'&&<section id="lock" className="card"><div className="kicker">Lock</div><h2>Lock</h2>
+   <div className="grid2"><div><label>Amount %</label><input type="number" value={lockAmount} onChange={e=>setLockAmount(e.target.value)}/></div>
+   <div><label>Days</label><input type="number" value={lockDays} onChange={e=>setLockDays(e.target.value)}/></div></div>
+   <div className="result">Lock {lockAmount||0}% until {lockDate}.</div>
+   <p className="muted">Lock not live yet.</p>
+   <button className="btn secondary" onClick={downloadManifest}>Save manifest</button></section>}
 
   {section==='creator'&&<section id="creator" className="card"><div className="kicker">Creator</div><h2>Creator earnings</h2>
-   <p className="muted">Claim creator fee here. Connect the deployer wallet, pick your launch or paste the token CA, tap Check claimable, then Claim fee. Simulation runs before your wallet signs, and the fee lands in the creator wallet, not the Noxara platform wallet. Keep a little SOL in the deployer wallet for the claim transaction fee.</p>
+   
    {address?<div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div>
    :<div className="actions"><button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect deployer wallet</button></div>}
-   {launches.length>0?<><h3>Launched from this browser</h3><div className="coinGrid">{launches.map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><small>{address&&r.wallet!==address?'Deployer wallet differs from connected wallet':`Deployer ${short(r.wallet)}`}</small><div className="actions"><button className="btn" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Open coin · Swap</button><button className="btn secondary" onClick={()=>pickLaunch(r)}>Check claimable</button><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a><a className="btn secondary" href={r.route==='pump'?`https://pump.fun/coin/${r.mint}`:`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">{r.route==='pump'?'pump.fun':'DexScreener'}</a><button className="btn secondary" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Swap</button></div></div>)}</div></>
-   :<div className="empty">No launch saved in this browser yet. After a deploy confirms here it appears above. Launched from another browser or wallet app? Paste the token CA below.</div>}
-   <label>Token contract address (mint CA)</label>
+   {launches.length>0?<><h3>Your launches</h3><div className="coinGrid">{launches.map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><small>{address&&r.wallet!==address?'Deployer wallet differs from connected wallet':`Deployer ${short(r.wallet)}`}</small><div className="actions"><button className="btn" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Open coin · Swap</button><button className="btn secondary" onClick={()=>pickLaunch(r)}>Check claimable</button><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a><a className="btn secondary" href={r.route==='pump'?`https://pump.fun/coin/${r.mint}`:`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">{r.route==='pump'?'pump.fun':'DexScreener'}</a><button className="btn secondary" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Swap</button></div></div>)}</div></>
+   :<div className="empty">No launch yet. Paste token CA below.</div>}
+   <label>Token CA</label>
    <input value={claimMint} placeholder="Paste token CA" onChange={e=>{setClaimMint(e.target.value);setClaimInfo(null)}}/>
    <label>Route</label>
    <div className="routeGrid">{([['auto','Auto detect'],['meteora','Meteora DBC'],['pump','pump.fun']] as Array<[ClaimRouteChoice,string]>).map(([value,label])=><button key={value} className={`route ${claimRoute===value?'active':''}`} onClick={()=>{setClaimRoute(value);setClaimInfo(null)}}><b>{label}</b></button>)}</div>
@@ -527,40 +516,40 @@ export default function App(){
     Creator {claimInfo.creator}<br/>{claimInfo.detail}
     {claimInfo.claimBlockedReason&&<><br/>Claim is off because: {claimInfo.claimBlockedReason}</>}
    </div>}
-   {!claimInfo&&<p className="muted small">Claim fee stays off until Check claimable finds waiting fee for the connected wallet.</p>}
+   
    <div className="result" style={{whiteSpace:'pre-wrap'}}>{claimMsg}</div>
   </section>}
 
   {section==='platform'&&<section id="platform" className="card"><div className="kicker">Account</div><h2>Platform earnings</h2>
-   <p className="muted">Platform fee from every coin deployed through Noxara, collected in one place. The total below is read on chain from each pool.</p>
-   <div className="result">Platform fee wallet, receives platform fees, not a token contract address:<br/>{PLATFORM_WALLET}<br/>Wallet balance: {platformGas===null?'checking...':`${(platformGas/1e9).toFixed(6)} SOL`}</div>
-   {platformGas!==null&&platformGas<10000&&<p className="warn">Platform wallet holds almost no SOL for gas. Send a little SOL to the platform wallet first, the waiting fee cannot pay its own claim gas.</p>}
+   
+   <div className="result">Platform wallet<br/>{PLATFORM_WALLET}<br/>Balance: {platformGas===null?'checking...':`${(platformGas/1e9).toFixed(6)} SOL`}</div>
+   {platformGas!==null&&platformGas<10000&&<p className="warn">Send a little SOL for gas first.</p>}
    {platformRows?<>
-    <div className="stats"><div><b>{lamportsToSol(totalClaimable(platformRows))} SOL</b><span>Total claimable{solUsd?` · about $${(Number(lamportsToSol(totalClaimable(platformRows)))*solUsd).toFixed(2)}`:''}</span></div><div><b>{platformRows.length}</b><span>Noxara coins checked</span></div></div>
+    <div className="stats"><div><b>{lamportsToSol(totalClaimable(platformRows))} SOL</b><span>Total claimable{solUsd?` · about $${(Number(lamportsToSol(totalClaimable(platformRows)))*solUsd).toFixed(2)}`:''}</span></div><div><b>{platformRows.length}</b><span>Coins</span></div></div>
     <div className="coinGrid">{platformRows.map(r=><div key={r.coin.mint} className="coin"><b>{r.coin.name} ${r.coin.symbol}</b><span>{r.coin.route==='meteora'?'Meteora DBC':'pump.fun'} · claimable {lamportsToSol(r.claimableLamports)} SOL{solUsd&&!r.claimableLamports.isZero()?` · about $${(Number(lamportsToSol(r.claimableLamports))*solUsd).toFixed(2)}`:''}</span><code>{r.coin.mint}</code><small>{r.note}</small><div className="actions"><button className="btn secondary" onClick={()=>openToken(r.coin.mint,{name:r.coin.name,symbol:r.coin.symbol,route:r.coin.route})}>Open coin</button></div></div>)}</div>
-   </>:<div className="empty">Reading platform fee on chain...</div>}
+   </>:<div className="empty">Reading...</div>}
    <div className="actions">
     <button className="btn secondary" disabled={platformBusy} onClick={loadPlatform}>{platformBusy?'Checking...':'Refresh total'}</button>
     <button className="btn" disabled={platformBusy||!platformRows||totalClaimable(platformRows).isZero()||address!==PLATFORM_WALLET} onClick={runPlatformClaim}>Claim all</button>
     {address!==PLATFORM_WALLET&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect platform wallet</button>}
    </div>
-   {address&&address!==PLATFORM_WALLET&&<p className="muted small">Connected wallet is not the platform wallet, so Claim all stays off. The total above is public, anyone can read it on chain.</p>}
-   {!address&&<p className="muted small">Anyone can see the public total. Claim all only turns on for the platform wallet.</p>}
+   
+   
    {platformMsg&&<div className="result" style={{whiteSpace:'pre-wrap'}}>{platformMsg}</div>}
   </section>}
 
-  {section==='portfolio'&&<section id="portfolio" className="card"><div className="kicker">Portfolio</div><h2>Your Noxara portfolio</h2>
-   {address?<><div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div>{launches.filter(r=>r.wallet===address).length>0?<div className="coinGrid">{launches.filter(r=>r.wallet===address).map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><div className="actions"><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a><button className="btn secondary" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Swap</button><button className="btn secondary" onClick={()=>{pickLaunch(r);go('creator')}}>Claim fee</button></div></div>)}</div>:<div className="empty">No Noxara launch from this browser for this wallet yet. Launches you deploy here appear in Portfolio and Creator earnings.</div>}<div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></>
-   :<><p className="muted">Connect wallet to load your Solana address and SOL balance.</p><button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>}
+  {section==='portfolio'&&<section id="portfolio" className="card"><div className="kicker">Portfolio</div><h2>Portfolio</h2>
+   {address?<><div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div>{launches.filter(r=>r.wallet===address).length>0?<div className="coinGrid">{launches.filter(r=>r.wallet===address).map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><div className="actions"><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a><button className="btn secondary" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Swap</button><button className="btn secondary" onClick={()=>{pickLaunch(r);go('creator')}}>Claim fee</button></div></div>)}</div>:<div className="empty">No launch yet.</div>}<div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></>
+   :<><button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>}
 
-  {section==='noxa'&&<section id="noxa" className="card noxaCard"><img src="/logo.webp" alt="Noxara logo"/><div><div className="kicker">Platform token</div><h2>$NOXA</h2><p className="muted">Coming soon. No official contract address has been announced. Any $NOXA contract you see elsewhere is not confirmed by Noxara.</p><button className="btn secondary" disabled>Coming soon</button></div></section>}
+  {section==='noxa'&&<section id="noxa" className="card noxaCard"><img src="/logo.webp" alt="Noxara logo"/><div><div className="kicker">Platform token</div><h2>$NOXA</h2><p className="muted">Coming soon.</p><button className="btn secondary" disabled>Coming soon</button></div></section>}
 
   {section==='token'&&detailMint&&<section id="token" className="card">
-   <div className="kicker">Coin detail</div>
-   <div className="row">{(detailMeta.image||market?.imageUrl)?<img className="previewImg" src={detailMeta.image||market!.imageUrl!} alt="Coin logo"/>:<img className="previewImg" src="/logo.webp" alt="Coin logo"/>}
+   <div className="kicker">Coin</div>
+   <div className="row">{(detailMeta.image||coinImages[detailMint]||market?.imageUrl)?<img className="previewImg" src={detailMeta.image||coinImages[detailMint]||market!.imageUrl!} alt="Coin logo"/>:<img className="previewImg" src="/logo.webp" alt="Coin logo"/>}
    <div><h2>{detailMeta.name||market?.name||'Token'} <span className="purple">${detailMeta.symbol||market?.symbol||''}</span></h2>
    <p className="muted">{detailMeta.route==='meteora'?'Meteora DBC':detailMeta.route==='pump'?'pump.fun':(market?.dexId||'Venue read on swap quote')}{detailMeta.wallet?` · Creator ${short(detailMeta.wallet)}`:''}</p></div></div>
-   <label>Contract address</label><div className="result">{detailMint}</div>
+   <label>CA</label><div className="result">{detailMint}</div>
    <div className="actions"><button className="btn" onClick={()=>{navigator.clipboard.writeText(coinUrl(detailMint,location.origin));setLinkCopied(true);setTimeout(()=>setLinkCopied(false),1500)}}>{linkCopied?'Link copied':'Copy coin link'}</button>
    <button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(detailMint);setDetailCopied(true);setTimeout(()=>setDetailCopied(false),1500)}}>{detailCopied?'Copied':'Copy CA'}</button>
    <a className="btn secondary" href={`https://solscan.io/token/${detailMint}`} target="_blank" rel="noreferrer">Explorer</a>
@@ -579,10 +568,10 @@ export default function App(){
    {marketMsg&&<p className="muted">{marketMsg}</p>}
    {market?.pairAddress
      ?<iframe className="chartFrame" title="DexScreener chart" src={chartEmbedUrl(market.pairAddress)} loading="lazy"/>
-     :<div className="empty">Chart is being prepared. The pair is not indexed on DexScreener yet, so no chart is shown instead of a fake one. Swap below reads the curve on chain.</div>}
+     :<div className="empty">Chart not indexed yet.</div>}
    {swapPanel}
   </section>}
 
-  <footer className="footer"><img src="/logo.webp" alt=""/><div><b>NOXARA</b> · noxasol.fun<br/>Most memecoins lose value. Never share a mint secret key or wallet seed phrase. X handle not announced yet.</div></footer>
+  <footer className="footer"><img src="/logo.webp" alt=""/><div><b>NOXARA</b> · noxasol.fun<br/></div></footer>
  </div>
 }

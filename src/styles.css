@@ -92,3 +92,14 @@ nav{z-index:40}.iconBtn{background:#17102c;color:#fff;border:1px solid var(--lin
 .coinLogo{width:22px;height:22px;border-radius:50%;vertical-align:-5px;margin-right:7px;object-fit:cover}
 .kingGrid{grid-template-columns:1fr}
 .kingGrid .coin{border-color:#b7ff2a88;box-shadow:0 0 24px #b7ff2a22}
+
+.coinList{display:grid;gap:8px}
+.coinRow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#0b0718;border:1px solid var(--line);border-radius:16px;padding:12px 14px;color:inherit;cursor:pointer}
+.coinLogoBig{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:0 0 44px}
+.coinLogoFallback{display:grid;place-items:center;background:#1c1433;color:var(--lime);font-weight:800;font-size:18px}
+.coinMain{flex:1;min-width:0;display:grid;gap:2px}
+.coinMain b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.coinMain small,.coinNums small{color:var(--muted);white-space:nowrap}
+.coinNums{display:grid;gap:2px;text-align:right}
+.coinNums b{white-space:nowrap;font-size:16px}
+.coinStats b{white-space:nowrap;word-break:normal}
