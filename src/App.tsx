@@ -17,7 +17,6 @@ import { humanizeRpcError } from './lib/rpc'
 import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
 import { buildCoinBoard, fetchBoardMarkets, type BoardCoin } from './lib/coinBoard'
 import { fetchTokenImage } from './lib/tokenImage'
-import { computeHomeStats } from './lib/homeStats'
 import { KNOWN_PLATFORM_COINS, PLATFORM_WALLET, checkPlatformFees, claimAllPlatformFees, mergePlatformCoins, totalClaimable, type PlatformFeeRow } from './lib/platform'
 
 const BOARD_SEED: Array<Omit<BoardCoin,'market'>> = [
@@ -125,7 +124,6 @@ export default function App(){
    return [...byMint.values()].map(c=>({...c,market:boardMarkets.get(c.mint)??null}))
  },[launches,boardMarkets])
  const board=useMemo(()=>buildCoinBoard(boardCoins),[boardCoins])
- const homeStats=useMemo(()=>computeHomeStats(boardCoins),[boardCoins])
  useEffect(()=>{
    if(section!=='coins'&&section!=='launch')return
    let live=true; setBoardMsg('Reading...')
@@ -408,11 +406,6 @@ export default function App(){
    </form>
    {homeFind&&<p className="muted">{searching?`Finding your address… ${checked.toLocaleString()} checked · ${speed.toLocaleString()}/sec`:searchStatus}{mintAddress&&!searching?<><br/><code>{mintAddress}</code></>:null}</p>}
    <div className="actions"><button className="btn secondary" onClick={()=>go('coins')}>Coins</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
-   <div className="balanceCard">
-    <div><span>Balance</span><b>{address?(balance===null?'—':`${balance.toFixed(4)} SOL`):'—'}</b><small>{address?short(address):'wallet not connected'}</small></div>
-    <div><span>Creator volume · 24h</span><b>{fmtUsd(homeStats.volume24hUsd)}</b><small>all Noxara coins</small></div>
-    <div><span>Earned by creators · 24h</span><b>{fmtUsd(homeStats.earnedByCreatorsUsd)}</b><small>creator fee share</small></div>
-   </div>
    </div>
    <div className="livingStage" aria-label="Noxara fee flow">
     <svg className="flowSvg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
