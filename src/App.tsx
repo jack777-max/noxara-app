@@ -17,6 +17,7 @@ import { humanizeRpcError } from './lib/rpc'
 import { chartEmbedUrl, coinPath, coinUrl, fetchTokenMarket, fmtUsd, parseCoinPath, type TokenMarket } from './lib/tokenDetail'
 import { buildCoinBoard, fetchBoardMarkets, type BoardCoin } from './lib/coinBoard'
 import { fetchTokenImage } from './lib/tokenImage'
+import { computeHomeStats } from './lib/homeStats'
 import { KNOWN_PLATFORM_COINS, PLATFORM_WALLET, checkPlatformFees, claimAllPlatformFees, mergePlatformCoins, totalClaimable, type PlatformFeeRow } from './lib/platform'
 
 const BOARD_SEED: Array<Omit<BoardCoin,'market'>> = [
@@ -77,7 +78,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState<Pair>('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
- const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState(''); const [boardTab,setBoardTab]=useState<'new'|'volume'|'active'>('new'); const [coinImages,setCoinImages]=useState<Record<string,string>>({})
+ const [copiedMint,setCopiedMint]=useState(''); const homeFindRef=useRef(false); const [homeFind,setHomeFind]=useState(false); const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState(''); const [boardTab,setBoardTab]=useState<'new'|'volume'|'active'>('new'); const [coinImages,setCoinImages]=useState<Record<string,string>>({})
  const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [usdcBalance,setUsdcBalance]=useState<number|null>(null); const [holding,setHolding]=useState<number|null>(null); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [quoteBusy,setQuoteBusy]=useState(false); const [quoteTick,setQuoteTick]=useState(0); const quoteSeqRef=useRef(0); const [tradeMsg,setTradeMsg]=useState('');
  const [swapMarket,setSwapMarket]=useState<TokenMarket|null>(null); const [swapMarketMsg,setSwapMarketMsg]=useState('')
  const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
@@ -124,8 +125,9 @@ export default function App(){
    return [...byMint.values()].map(c=>({...c,market:boardMarkets.get(c.mint)??null}))
  },[launches,boardMarkets])
  const board=useMemo(()=>buildCoinBoard(boardCoins),[boardCoins])
+ const homeStats=useMemo(()=>computeHomeStats(boardCoins),[boardCoins])
  useEffect(()=>{
-   if(section!=='coins')return
+   if(section!=='coins'&&section!=='launch')return
    let live=true; setBoardMsg('Reading...')
    fetchBoardMarkets(boardCoins.map(c=>c.mint))
      .then(m=>{if(!live)return;setBoardMarkets(m);setBoardMsg('')})
@@ -134,7 +136,7 @@ export default function App(){
    // eslint-disable-next-line react-hooks/exhaustive-deps
  },[section,launches])
 
- useEffect(()=>{if(section!=='coins'&&section!=='token')return;let live=true;const mints=section==='token'&&detailMint?[detailMint]:boardCoins.map(c=>c.mint);mints.filter(m=>m&&!coinImages[m]).forEach(m=>{fetchTokenImage(connection,m).then(img=>{if(live&&img)setCoinImages(prev=>prev[m]?prev:{...prev,[m]:img})}).catch(()=>{})});return()=>{live=false}},[section,detailMint,launches])
+ useEffect(()=>{if(section!=='coins'&&section!=='token'&&section!=='launch')return;let live=true;const mints=section==='token'&&detailMint?[detailMint]:boardCoins.map(c=>c.mint);mints.filter(m=>m&&!coinImages[m]).forEach(m=>{fetchTokenImage(connection,m).then(img=>{if(live&&img)setCoinImages(prev=>prev[m]?prev:{...prev,[m]:img})}).catch(()=>{})});return()=>{live=false}},[section,detailMint,launches])
  const platformCoins=useMemo(()=>mergePlatformCoins(KNOWN_PLATFORM_COINS,launches),[launches])
  async function loadPlatform(){setPlatformBusy(true);setPlatformMsg('Reading platform fee on every Noxara coin on chain...');try{const [rows,gas]=await Promise.all([checkPlatformFees(connection,platformCoins),connection.getBalance(new PublicKey(PLATFORM_WALLET)).catch(()=>null)]);setPlatformRows(rows);setPlatformGas(gas);setPlatformMsg('')}catch(e){setPlatformMsg(humanizeClaimError(e))}finally{setPlatformBusy(false)}}
  useEffect(()=>{if(section!=='platform')return;loadPlatform();fetch('https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112').then(r=>r.json()).then(j=>{const pair=(j.pairs||[]).find((x:any)=>x.chainId==='solana'&&x.priceUsd);if(pair)setSolUsd(Number(pair.priceUsd))}).catch(()=>{})},[section,launches])
@@ -235,7 +237,8 @@ export default function App(){
      setSearching(false);setEngine(`GPU (WebGPU, ${outcome.adapterLabel})`)
      mintRef.current=signerFromScalar(gpuResult.address,gpuResult.scalar,gpuResult.noncePrefix)
      setMintAddress(gpuResult.address);setChecked(gpuResult.checked);setSpeed(gpuResult.speed)
-     setSearchStatus(`Found with GPU after ${gpuResult.checked.toLocaleString()} addresses at ${gpuResult.speed.toLocaleString()} addresses/sec. Mint secret is only in this tab memory and will co-sign deploy. Use it in Launch below.`)
+     setSearchStatus(`Found with GPU after ${gpuResult.checked.toLocaleString()} addresses at ${gpuResult.speed.toLocaleString()} addresses/sec. Mint secret is only in this tab memory and will co-sign deploy.`)
+     if(homeFindRef.current){homeFindRef.current=false;setLaunchStep(1);setTimeout(()=>document.getElementById('launch')?.scrollIntoView({behavior:'smooth'}),80)}
      return
     }
     if(outcome.kind==='stopped'||gpuStopRef.current){setSearching(false);return}
@@ -271,7 +274,7 @@ export default function App(){
      mintRef.current=signerFromScalar(msg.address,new Uint8Array(msg.scalar),new Uint8Array(msg.noncePrefix))
      setMintAddress(msg.address);setChecked(total)
      setSpeed(Math.round(total/Math.max(0.001,(Date.now()-started)/1000)))
-     setSearchStatus(`Found on CPU in ${((Date.now()-started)/1000).toFixed(1)} seconds after ${total.toLocaleString()} addresses. Mint secret is only in this tab memory and will co-sign deploy. Use it in Launch below.`)
+     setSearchStatus(`Found on CPU in ${((Date.now()-started)/1000).toFixed(1)} seconds after ${total.toLocaleString()} addresses. Mint secret is only in this tab memory and will co-sign deploy.`);if(homeFindRef.current){homeFindRef.current=false;setLaunchStep(1);setTimeout(()=>document.getElementById('launch')?.scrollIntoView({behavior:'smooth'}),80)}
     }
    }
    worker.onerror=()=>{stopWorkers();setSearching(false);setSearchStatus('Search worker failed in this browser. Try Random mint, or a shorter pattern.')}
@@ -316,11 +319,28 @@ export default function App(){
    const m=c.market; const ch=m?.priceChange24hPct??null
    const trend=ch===null||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'
    const img=coinImages[c.mint]||m?.imageUrl||''
-   return <button key={c.mint} className="coinRow" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:img})}>
-     {img?<img className="coinLogoBig" src={img} alt=""/>:<span className="coinLogoBig coinLogoFallback">{c.symbol.slice(0,1)}</span>}
-     <span className="coinMain"><b>{c.name} <span className="purple">${c.symbol}</span></b><small>{c.route==='meteora'?'Meteora':'pump.fun'} · Vol {fmtUsd(m?.volume24hUsd??null)}</small></span>
-     <span className="coinNums"><b><small className="mcLabel">MC</small> {fmtUsd(m?.marketCapUsd??null)}</b><small className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</small></span>
-   </button>
+   const created=m?.pairCreatedAt??c.deployedAt
+   const age=created?(()=>{const mins=Math.max(1,Math.round((Date.now()-created)/60000));return mins<60?`${mins}m ago`:mins<1440?`${Math.round(mins/60)}h ago`:`${Math.round(mins/1440)}d ago`})():'—'
+   const open=(side?:TradeSide)=>{if(side)setTradeSide(side);openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:img})}
+   return <article key={c.mint} className="coinCard" onClick={()=>open()}>
+     <div className="coinCardTop">
+      {img?<img className="coinLogoXL" src={img} alt=""/>:<span className="coinLogoXL coinLogoFallback">{c.symbol.slice(0,1)}</span>}
+      <div className="coinCardName"><b>{c.name}</b><span className="purple">${c.symbol}</span><small>{age}</small></div>
+      <div className="coinCardMc"><small>Market cap</small><b>{fmtUsd(m?.marketCapUsd??null)}</b><small className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</small></div>
+     </div>
+     <div className="coinCa"><code>{c.mint.slice(0,4)}…{c.mint.slice(-10,-4)}<mark>{c.mint.slice(-4)}</mark></code>
+      <button aria-label={`Copy ${c.symbol} contract address`} onClick={e=>{e.stopPropagation();navigator.clipboard.writeText(c.mint);setCopiedMint(c.mint);setTimeout(()=>setCopiedMint(''),1500)}}>{copiedMint===c.mint?'Copied':'Copy'}</button></div>
+     <div className="coinCardStats">
+      <div><span>24h volume</span><b>{fmtUsd(m?.volume24hUsd??null)}</b></div>
+      <div><span>Curve filled</span><b>—</b></div>
+      <div><span>Venue</span><b>{c.route==='meteora'?'Meteora':'pump.fun'}</b></div>
+      <div><span>Paired with</span><b>{m?.quoteSymbol??'—'}</b></div>
+     </div>
+     <div className="coinCardActions">
+      <button className="btn" onClick={e=>{e.stopPropagation();open('buy')}}>Buy</button>
+      <button className="btn secondary" onClick={e=>{e.stopPropagation();open('sell')}}>Sell</button>
+     </div>
+   </article>
  }
  const boardTabs=[{id:'new',label:'New',coins:board.newest,empty:'No coin yet.'},{id:'volume',label:'Volume',coins:board.volume,empty:'No volume yet.'},{id:'active',label:'Active',coins:board.active,empty:'No trades yet.'}] as const
  const activeBoard=boardTabs.find(t=>t.id===boardTab)??boardTabs[0]
@@ -377,15 +397,47 @@ export default function App(){
   </div></div>}
 
   {section==='launch'&&<header className="hero">
-   <div><div className="pill">Solana launchpad · noxasol.fun · Fee Autopilot</div>
-   <h1>Launch.<br/>Then <span>autopilot.</span></h1>
-   <p className="lead">Meteora or pump.fun. Creator fees on autopilot.</p>
-   <div className="actions"><button className="btn" onClick={()=>go('search')}>Find contract address</button><button className="btn secondary" onClick={()=>go('launch')}>Start launch</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
-   <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span><span className="chromeText">Noxara</span> platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
-   <div className="card heroCard"><div className="kicker">Creator fee per $100k volume</div><div className="big">${(100000*fee.creatorPct/100).toLocaleString()}</div>
-   <p className="muted">{fee.label} · Trader {fee.traderPct}% · Creator {fee.creatorPct}%{form.route==='meteora'?' · Noxara 0.312%':''}</p>
-   <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
-   <div className="legend">{splitMeta.map(s=><div key={s.key}><span><i className="dot" style={{background:s.color}}/>{s.label}</span><b>{form.split[s.key]}%</b></div>)}</div></div>
+   <div><div className="liveStats">
+    <div><b>{fmtUsd(homeStats.totalVolumeUsd)}</b><span>Total volume</span></div>
+    <div><b>{fmtUsd(homeStats.earnedByCreatorsUsd)}</b><span>Earned by creators · 24h</span></div>
+    <div><b>{homeStats.launched}</b><span>Launched</span></div>
+    <div><b>{homeStats.trades24h===null?'—':homeStats.trades24h.toLocaleString()}</b><span>Trades · 24h</span></div>
+    <div><b>{homeStats.traders===null?'—':homeStats.traders.toLocaleString()}</b><span>Traders</span></div>
+    <div><b>{fmtUsd(homeStats.volume24hUsd)}</b><span>24h volume</span></div>
+   </div>
+   <div className="pill" style={{marginTop:22}}>Solana launchpad · Identity and fees by design</div>
+   <h1>Choose your<br/><span>contract address.</span></h1>
+   <p className="lead">Pick the letters. Set the fees. Launch.</p>
+   <form className="suffixFinder" onSubmit={e=>{e.preventDefault();homeFindRef.current=true;setHomeFind(true);findVanity()}}>
+    <span aria-hidden="true">…</span>
+    <input aria-label="Suffix" value={suffix} maxLength={4} placeholder="suffix" disabled={searching} onChange={e=>setSuffix(e.target.value)}/>
+    <button className="btn" type="submit" disabled={searching}>{searching?'Finding...':'Find it'}</button>
+   </form>
+   {homeFind&&<p className="muted">{searching?`Finding your address… ${checked.toLocaleString()} checked · ${speed.toLocaleString()}/sec`:searchStatus}{mintAddress&&!searching?<><br/><code>{mintAddress}</code></>:null}</p>}
+   <div className="actions"><button className="btn secondary" onClick={()=>go('coins')}>Coins</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
+   <div className="balanceCard">
+    <div><span>Balance</span><b>{address?(balance===null?'—':`${balance.toFixed(4)} SOL`):'—'}</b><small>{address?short(address):'wallet not connected'}</small></div>
+    <div><span>Creator volume · 24h</span><b>{fmtUsd(homeStats.volume24hUsd)}</b><small>all Noxara coins</small></div>
+    <div><span>Earned by creators · 24h</span><b>{fmtUsd(homeStats.earnedByCreatorsUsd)}</b><small>creator fee share</small></div>
+   </div>
+   </div>
+   <div className="livingStage" aria-label="Noxara fee flow">
+    <svg className="flowSvg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+     <path d="M50 50 C38 42 28 30 18 18"/><path d="M50 50 C62 42 72 30 82 18"/>
+     <path d="M50 50 C36 50 26 50 16 50"/><path d="M50 50 C64 50 74 50 84 50"/>
+     <path d="M50 50 C38 58 28 70 18 82"/><path d="M50 50 C62 58 72 70 82 82"/>
+     <circle className="flowDot" r="1.5"><animateMotion dur="2.10s" begin="0.00s" repeatCount="indefinite" path="M50 50 C38 42 28 30 18 18"/></circle><circle className="flowDot" r="1.5"><animateMotion dur="2.45s" begin="0.45s" repeatCount="indefinite" path="M50 50 C62 42 72 30 82 18"/></circle><circle className="flowDot" r="1.5"><animateMotion dur="2.80s" begin="0.90s" repeatCount="indefinite" path="M50 50 C36 50 26 50 16 50"/></circle><circle className="flowDot" r="1.5"><animateMotion dur="3.15s" begin="1.35s" repeatCount="indefinite" path="M50 50 C64 50 74 50 84 50"/></circle><circle className="flowDot" r="1.5"><animateMotion dur="3.50s" begin="1.80s" repeatCount="indefinite" path="M50 50 C38 58 28 70 18 82"/></circle><circle className="flowDot" r="1.5"><animateMotion dur="3.85s" begin="2.25s" repeatCount="indefinite" path="M50 50 C62 58 72 70 82 82"/></circle>
+    </svg>
+    <button className="flowBox fb1" onClick={()=>go('search')}>Letters</button>
+    <button className={`flowBox fb2 ${form.route==='meteora'?'on':''}`} onClick={()=>patch({route:'meteora'})}>Meteora</button>
+    <button className="flowBox fb3" onClick={()=>go('launch')}>Image</button>
+    <button className={`flowBox fb4 ${form.route==='pump'?'on':''}`} onClick={()=>{patch({route:'pump'});if(pair==='USDT')setPair('USDC')}}>pump.fun</button>
+    <button className="flowBox fb5" onClick={()=>go('launch')}>Pair {pair}</button>
+    <button className="flowBox fb6" onClick={()=>go('creator')}>Earnings</button>
+    <div className="coreLogo"><span className="ring r1"/><span className="ring r2"/><img src="/logo.webp" alt="Noxara"/></div>
+    <div className="stageFee"><span>Creator fee / $100k</span><b>${(100000*fee.creatorPct/100).toLocaleString()}</b>
+     <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div></div>
+   </div>
   </header>}
 
   {section==='swap'&&<section id="swap" className="card"><div className="kicker">Swap</div><h2>Buy and sell</h2>
@@ -421,6 +473,47 @@ export default function App(){
    <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
    <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No CA yet'}</div>
    {mintAddress&&!searching&&<div className="nextPanel"><h3>CA ready</h3><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
+  </section>}
+
+  {section==='launch'&&<section className="faq"><div className="kicker">FAQ</div><h2>Questions before you launch</h2>
+   {[
+    ['Which letters can I pick?','Prefix, suffix, or both, max 4 characters total so phones stay smooth. Solana addresses use base58, so 0, O, I, and l never appear. Case is ignored while searching.'],
+    ['Can someone take my CA?','Your found CA is not reserved on chain until you deploy it. Another person finding the exact same address is practically impossible, but only deploying locks it as your token.'],
+    ['Where is the key after launch?','The mint secret lives only in this tab memory and co-signs deploy. After launch you do not need it again. Your wallet controls creator fees and trading.'],
+    ['What if I close the tab?','Before deploy, closing the tab loses the found CA secret, so that exact CA cannot be launched. Search again for a new one. After deploy, the token is on chain and closing the tab changes nothing.'],
+    ['Which wallet do I need?','Open Noxara inside a Solana wallet app like Phantom, Solflare, Bitget, or TokenPocket. The detected wallet shows first. You sign deploy, claim, and trades in your own wallet.'],
+    ['How does Fee Autopilot work?','You set creator, buyback burn, holder rewards, treasury, and team percentages, total 100%. Live today, pump.fun treasury and team shares run through on chain fee sharing. Buyback burn, holder rewards, and Meteora splits are not live yet, so Noxara blocks those choices instead of pretending.'],
+    ['Which pairs can I launch with?','Meteora pairs SOL, USDC, and USDT. pump.fun pairs SOL and USDC. USDT on pump.fun is not available.'],
+   ].map(([q,a])=><details key={q} className="faqItem"><summary>{q}</summary><p>{a}</p></details>)}
+  </section>}
+
+  {section==='launch'&&<section className="homeSections">
+   <div className="kicker">Letters</div><h2>Four letters stay fast on a phone.</h2>
+   <p className="muted">Your browser digs through addresses. The mint secret never leaves this tab.</p>
+   <div className="ladder">
+    <div><b>…nox</b><span>3 letters · about 24k tries</span></div>
+    <div><b>…burn</b><span>4 letters · about 707k tries</span></div>
+    <div><b>nox…</b><span>prefix works too</span></div>
+    <div><b>no…xa</b><span>prefix plus suffix, max 4 total</span></div>
+   </div>
+   <div className="kicker sectionGap">How it works</div><h2>Letters in. Coin out. Fees set by you.</h2>
+   <div className="steps3">
+    <div><i>1</i><b>Pick</b><p>Find a CA ending or starting with your letters.</p></div>
+    <div><i>2</i><b>Design</b><p>Name, ticker, logo, venue, pair, fee split.</p></div>
+    <div><i>3</i><b>Launch</b><p>Simulation first, then your wallet signs.</p></div>
+   </div>
+   <div className="kicker sectionGap">Where it trades</div><h2>Two venues. One address that is yours.</h2>
+   <div className="venueCards">
+    <div><b>Meteora</b><p>Pair SOL, USDC, or USDT. Trader fee 3%, creator 2.088%.</p></div>
+    <div><b>pump.fun</b><p>Pair SOL or USDC. Trader fee 1.25%, creator 0.3%.</p></div>
+    <div><b>Your key</b><p>Made in your browser, never sent to a server.</p></div>
+    <div><b>Fee split</b><p>Creator, treasury, and team shares you choose.</p></div>
+   </div>
+   <div className="kicker sectionGap">Latest coins</div><h2>Fresh on Noxara</h2>
+   <div className="coinList">{board.newest.slice(0,4).map(boardCard)}</div>
+   <div className="homeCta"><h2>What should yours say?</h2>
+    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find my address</button><button className="btn secondary" onClick={()=>go('coins')}>See coins</button></div>
+   </div>
   </section>}
 
   {section==='launch'&&<section id="launch">
@@ -571,6 +664,14 @@ export default function App(){
    {swapPanel}
   </section>}
 
-  <footer className="footer"><img src="/logo.webp" alt=""/><div><b className="chromeText">NOXARA</b> · noxasol.fun<br/></div></footer>
+  <footer className="footer">
+   <div className="footerBrand"><img src="/logo.webp" alt=""/><div><b className="chromeText">NOXARA</b><br/><small>noxasol.fun · Identity and fees by design.</small></div></div>
+   <div className="footerCols">
+    <div><b>Make</b><button onClick={()=>go('search')}>Find an address</button><button onClick={()=>go('launch')}>Launch a coin</button><button onClick={()=>go('lock')}>Lock</button></div>
+    <div><b>Browse</b><button onClick={()=>go('swap')}>Swap</button><button onClick={()=>go('coins')}>Coins</button><button onClick={()=>go('fees')}>Fees</button></div>
+    <div><b>Earn</b><button onClick={()=>go('portfolio')}>Portfolio</button><button onClick={()=>go('creator')}>Creator earnings</button><button onClick={()=>go('platform')}>Platform</button></div>
+   </div>
+   <p className="footerRisk">Anyone can launch a coin here. Noxara does not review or endorse them, and most coins lose value. Only trade what you can afford to lose.</p>
+  </footer>
  </div>
 }

@@ -13,6 +13,7 @@ export interface TokenMarket {
   priceChange24hPct: number | null
   txns24h: number | null
   pairCreatedAt: number | null
+  quoteSymbol: string | null
 }
 
 function num(v: unknown): number | null {
@@ -44,6 +45,7 @@ export function pairToMarket(pair: any): TokenMarket {
     priceChange24hPct: num(pair?.priceChange?.h24),
     txns24h: pair?.txns?.h24 ? (num(pair.txns.h24.buys) ?? 0) + (num(pair.txns.h24.sells) ?? 0) : null,
     pairCreatedAt: num(pair?.pairCreatedAt),
+    quoteSymbol: pair?.quoteToken?.symbol || null,
   }
 }
 
