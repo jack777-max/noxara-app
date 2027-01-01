@@ -300,7 +300,9 @@ export default function App(){
     <label>Name</label><input id="token-name" value={form.name} placeholder="Token name" onChange={e=>patch({name:e.target.value})}/>
     <label>Ticker</label><input value={form.symbol} maxLength={10} placeholder="TICKER" onChange={e=>patch({symbol:e.target.value.toUpperCase()})}/>
     <label>Logo image</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setImageFile(f);setImagePreview(f?URL.createObjectURL(f):'')}}/>
+    {imagePreview&&<div className="uploadPreview"><img className="logoThumb" src={imagePreview} alt="Selected logo preview"/><div><b>Logo selected</b><small>{imageFile?.name} · {(imageFile!.size/1024).toFixed(0)} KB</small></div></div>}
     <label>Banner image (optional)</label><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0]||null;setBannerFile(f);setBannerPreview(f?URL.createObjectURL(f):'')}}/>
+    {bannerPreview&&<div className="uploadPreview banner"><img className="bannerThumb" src={bannerPreview} alt="Selected banner preview"/><div><b>Banner selected</b><small>{bannerFile?.name} · {(bannerFile!.size/1024).toFixed(0)} KB</small></div></div>}
     <p className="muted small">Metadata is created automatically from your logo and banner when you deploy.</p>
     <label>Description (optional)</label><textarea rows={2} value={form.description} placeholder="What is this token for?" onChange={e=>patch({description:e.target.value})}/>
     <label>Website</label><input value={form.website} placeholder="https://your-site.com" onChange={e=>patch({website:e.target.value})}/>

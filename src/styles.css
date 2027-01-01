@@ -42,3 +42,9 @@ nav{z-index:40}.iconBtn{background:#17102c;color:#fff;border:1px solid var(--lin
 .steps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.step{border:1px solid var(--line);background:#120b26;color:#fff;border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer}.step.active{background:var(--lime);color:#080a02}.bannerImg{width:100%;aspect-ratio:3/1;object-fit:cover;border-radius:16px;margin-bottom:14px}.caPreview mark{background:var(--lime);color:#080a02;border-radius:4px;padding:0 2px}
 
 .btn.connectBtn{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border:1px solid #cfc9e6}
+
+.uploadPreview{display:flex;align-items:center;gap:14px;margin:10px 0 4px;padding:10px;border:1px solid var(--line);border-radius:16px;background:#120c26}
+.uploadPreview small{display:block;color:var(--muted);margin-top:2px;word-break:break-all}
+.logoThumb{width:72px;height:72px;object-fit:cover;border-radius:16px;border:1px solid var(--line);flex:none}
+.uploadPreview.banner{flex-direction:column;align-items:stretch}
+.bannerThumb{width:100%;max-height:150px;object-fit:cover;border-radius:14px;border:1px solid var(--line)}
