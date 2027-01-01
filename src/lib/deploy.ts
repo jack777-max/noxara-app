@@ -10,11 +10,15 @@ import {
   Transaction, type TransactionInstruction,
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
-import { PLATFORM_WALLET, type FeeSplit, type LaunchForm } from './types.ts'
+import { PAIR_DECIMALS, PAIR_MINTS, PLATFORM_WALLET, pairLive, type FeeSplit, type LaunchForm, type Pair } from './types.ts'
 import { signerFromSeed, type MintSigner } from './mintSigner.ts'
 import { confirmSignature } from './rpc.ts'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
+const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+export function pairOf(form:LaunchForm):Pair{ return form.pair ?? 'SOL' }
+export function pairMint(form:LaunchForm){ return new PublicKey(PAIR_MINTS[pairOf(form)]) }
+export function firstBuyUnits(form:LaunchForm){ return new BN(Math.floor(parseSolAmount(form.initialBuySol) * 10 ** PAIR_DECIMALS[pairOf(form)])) }
 
 export interface DeployArgs {
   connection: Connection
@@ -79,7 +83,7 @@ function validate(args: DeployArgs) {
   if (form.symbol.trim().length > 10) throw new Error('Ticker is too long. Keep it at 10 characters or less.')
   if (!form.metadataUri.trim()) throw new Error('Choose a logo image first so metadata can be created, or paste a metadata URI in Advanced.')
   const buy = parseSolAmount(form.initialBuySol)
-  if (!Number.isFinite(buy) || buy < 0) throw new Error('First buy SOL must be zero or more. Example: 0.5 or 1,2.')
+  if (!Number.isFinite(buy) || buy < 0) throw new Error(`First buy ${pairOf(form)} must be zero or more. Example: 0.5 or 1,2.`)
   const total = form.split.creator + form.split.buybackBurn + form.split.holderRewards + form.split.treasury + form.split.team
   if (total !== 100) throw new Error(`Fee split must total 100%. Current total is ${total}%.`)
   if (form.split.treasury > 0) requiredPublicKey(form.treasuryWallet, 'Treasury wallet')
@@ -95,15 +99,16 @@ function validate(args: DeployArgs) {
     // split deploy here would silently pay 100% to creator. Fail closed.
     throw new Error('Meteora deploy pays creator fee to the creator wallet only today, the Fee Autopilot split executor is not live on this route yet. Set Creator to 100% for Meteora, or use pump.fun where treasury and team shares are set on chain.')
   }
+  if (!pairLive(form.route, pairOf(form))) throw new Error('pump.fun does not support a USDT pair yet, its quote list admits SOL and USDC only. Pick USDC or SOL on pump.fun, or launch the USDT pair on Meteora DBC.')
   return wallet.publicKey
 }
 
-export function meteoraCurveConfig() {
+export function meteoraCurveConfig(pair:Pair='SOL') {
   return buildCurveWithMarketCap({
     token: {
       tokenType: TokenType.SPLToken,
       tokenBaseDecimal: TokenDecimal.SIX,
-      tokenQuoteDecimal: 9,
+      tokenQuoteDecimal: PAIR_DECIMALS[pair],
       // CreatorUpdateAuthority. Numeric because this enum is not exported by SDK 2.0.0 root.
       tokenAuthorityOption: 0 as never,
       totalTokenSupply: 1_000_000_000,
@@ -144,8 +149,8 @@ export function meteoraCurveConfig() {
       totalVestingDuration: 0, cliffDurationFromMigrationTime: 0,
     },
     activationType: ActivationType.Slot,
-    initialMarketCap: 30,
-    migrationMarketCap: 500,
+    initialMarketCap: pair==='SOL'?30:1800,
+    migrationMarketCap: pair==='SOL'?500:30000,
   })
 }
 
@@ -155,11 +160,11 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
   const buySol = parseSolAmount(form.initialBuySol)
   const firstBuyParam = buySol > 0 ? {
     buyer: payer,
-    buyAmount: new BN(Math.floor(buySol * LAMPORTS_PER_SOL)),
+    buyAmount: firstBuyUnits(form),
     minimumAmountOut: new BN(1),
     referralTokenAccount: null,
   } : undefined
-  const existingConfig = optionalPublicKey(import.meta.env?.VITE_METEORA_DBC_CONFIG, 'VITE_METEORA_DBC_CONFIG')
+  const existingConfig = pairOf(form)==='SOL' ? optionalPublicKey(import.meta.env?.VITE_METEORA_DBC_CONFIG, 'VITE_METEORA_DBC_CONFIG') : null
 
   if (existingConfig) {
     const tx = await client.creator.createPoolWithFirstBuy({
@@ -184,13 +189,13 @@ async function buildMeteora(args: DeployArgs, payer: PublicKey): Promise<Prepare
     return tx
   }
   const feeClaimer = optionalPublicKey(import.meta.env?.VITE_NOXARA_FEE_CLAIMER, 'VITE_NOXARA_FEE_CLAIMER') || new PublicKey(PLATFORM_WALLET)
-  const curveConfig = meteoraCurveConfig()
+  const curveConfig = meteoraCurveConfig(pairOf(form))
   const { createConfigTx, createPoolWithFirstBuyTx } = await client.partner.createConfigAndPoolWithFirstBuy({
     payer,
     config: configKeypair.publicKey,
     feeClaimer,
     leftoverReceiver: payer,
-    quoteMint: NATIVE_MINT,
+    quoteMint: pairMint(form),
     ...curveConfig,
     preCreatePoolParam: {
       baseMint: mint.publicKey, name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(),
@@ -271,15 +276,22 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
   if (buySol > 0) {
     const online = new OnlinePumpSdk(connection)
     const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()])
-    const solAmount = new BN(Math.floor(buySol * LAMPORTS_PER_SOL))
+    const solAmount = firstBuyUnits(form)
+    const quoteMint = pairMint(form)
     const amount = getBuyTokenAmountFromSolAmount({
       global, feeConfig, mintSupply: null, bondingCurve: null,
-      amount: solAmount, quoteMint: NATIVE_MINT,
+      amount: solAmount, quoteMint,
     })
-    const createBuyIx = await PUMP_SDK.createV2AndBuyInstructions({
-      global, mint: mint.publicKey, name, symbol, uri,
-      creator: payer, user: payer, amount, solAmount, mayhemMode: false,
-    })
+    const createBuyIx = pairOf(form)==='SOL'
+      ? await PUMP_SDK.createV2AndBuyInstructions({
+          global, mint: mint.publicKey, name, symbol, uri,
+          creator: payer, user: payer, amount, solAmount, mayhemMode: false,
+        })
+      : await PUMP_SDK.createV2AndBuyV2Instructions({
+          global, mint: mint.publicKey, name, symbol, uri,
+          creator: payer, user: payer, amount, quoteAmount: solAmount, mayhemMode: false,
+          quoteMint, quoteTokenProgram: TOKEN_PROGRAM,
+        })
     const combined = new Transaction().add(...createBuyIx)
     if (serializedTxSize(combined, payer) <= MAX_TX_BYTES) {
       steps.push({ label: 'pump.fun create token and first buy', tx: combined, signers: [mint] })
@@ -290,6 +302,7 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
       const createIx = await PUMP_SDK.createV2Instruction({
         mint: mint.publicKey, name, symbol, uri,
         creator: payer, user: payer, mayhemMode: false,
+        ...(pairOf(form)==='SOL'?{}:{quoteMint, quoteTokenProgram: TOKEN_PROGRAM}),
       })
       steps.push({ label: 'pump.fun create token', tx: new Transaction().add(createIx), signers: [mint] })
       steps.push({
@@ -307,17 +320,27 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
           const expected = getBuyTokenAmountFromSolAmount({
             global: liveGlobal, feeConfig: liveFeeConfig,
             mintSupply: supplyText ? new BN(supplyText) : null,
-            bondingCurve: state.bondingCurve, amount: solAmount, quoteMint: NATIVE_MINT,
+            bondingCurve: state.bondingCurve, amount: solAmount, quoteMint,
           })
           const minimum = expected.mul(new BN(95)).div(new BN(100))
-          const buyIx = await PUMP_SDK.buyInstructions({
-            global: liveGlobal,
-            bondingCurveAccountInfo: state.bondingCurveAccountInfo,
-            bondingCurve: state.bondingCurve,
-            associatedUserAccountInfo: state.associatedUserAccountInfo,
-            mint: mint.publicKey, user: payer,
-            amount: minimum, solAmount, slippage: 0, tokenProgram,
-          })
+          const buyIx = pairOf(form)==='SOL'
+            ? await PUMP_SDK.buyInstructions({
+                global: liveGlobal,
+                bondingCurveAccountInfo: state.bondingCurveAccountInfo,
+                bondingCurve: state.bondingCurve,
+                associatedUserAccountInfo: state.associatedUserAccountInfo,
+                mint: mint.publicKey, user: payer,
+                amount: minimum, solAmount, slippage: 0, tokenProgram,
+              })
+            : await PUMP_SDK.buyV2Instructions({
+                global: liveGlobal,
+                bondingCurveAccountInfo: state.bondingCurveAccountInfo,
+                bondingCurve: state.bondingCurve,
+                associatedUserAccountInfo: state.associatedUserAccountInfo,
+                mint: mint.publicKey, user: payer,
+                amount: minimum, quoteAmount: solAmount, slippage: 0, tokenProgram,
+                quoteTokenProgram: TOKEN_PROGRAM,
+              })
           return new Transaction().add(...buyIx)
         },
       })
@@ -326,6 +349,7 @@ async function buildPump(args: DeployArgs, payer: PublicKey): Promise<PreparedTx
     const createIx = await PUMP_SDK.createV2Instruction({
       mint: mint.publicKey, name, symbol, uri,
       creator: payer, user: payer, mayhemMode: false,
+      ...(pairOf(form)==='SOL'?{}:{quoteMint: pairMint(form), quoteTokenProgram: TOKEN_PROGRAM}),
     })
     steps.push({ label: 'pump.fun create token', tx: new Transaction().add(createIx), signers: [mint] })
   }
