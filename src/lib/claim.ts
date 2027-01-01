@@ -9,6 +9,8 @@ import {
 } from '@solana/web3.js'
 import type { WalletContextState } from '@solana/wallet-adapter-react'
 import type { Route } from './types'
+import { confirmSignature, humanizeRpcError } from './rpc.ts'
+import { findMeteoraPool } from './meteoraPool.ts'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
 
@@ -94,8 +96,8 @@ export function humanizeClaimError(error: unknown): string {
   if (/blockhash not found|block height exceeded/i.test(message)) {
     return 'The transaction expired before it landed. Check claimable again, then claim once more.'
   }
-  if (/429|rate limit|too many requests/i.test(message)) {
-    return 'The Solana RPC is rate limiting requests right now. Wait a moment, then check claimable again.'
+  if (/403|forbidden|429|rate limit|too many requests|failed to fetch|network|timeout|paid plan|personal token/i.test(message)) {
+    return humanizeRpcError(error)
   }
   return message
 }
@@ -112,7 +114,7 @@ async function checkMeteora(
   connection: Connection, mint: PublicKey, wallet: PublicKey,
 ): Promise<ClaimableInfo | null> {
   const client = new DynamicBondingCurveClient(connection, 'confirmed')
-  const pool = await client.state.getPoolByBaseMint(mint)
+  const pool = await findMeteoraPool(client, mint)
   if (!pool) return null
   const rawPool = pool.account as unknown as {
     creator?: PublicKey; config?: PublicKey
@@ -317,9 +319,6 @@ export async function claimCreatorFee(args: ClaimArgs): Promise<string> {
   const signed = await args.wallet.signTransaction(tx)
   const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
   args.onStatus(`Claim sent ${signature}. Waiting confirmation...`)
-  await args.connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    'confirmed',
-  )
+  await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
   return `Claim confirmed.\nRoute: ${info.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}\nMint: ${info.mint}\nClaimable checked before claim: ${lamportsToSol(info.claimableLamports)} SOL\nSignature: ${signature}`
 }

@@ -11,6 +11,8 @@ import {
 import type { WalletContextState } from '@solana/wallet-adapter-react'
 import type { Route } from './types.ts'
 import { lamportsToSol } from './claim.ts'
+import { confirmSignature } from './rpc.ts'
+import { findMeteoraPool } from './meteoraPool.ts'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
 const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
@@ -144,7 +146,7 @@ async function quoteMeteora(
   amountText: string, slippagePct: number,
 ): Promise<TradeQuote | null> {
   const client = new DynamicBondingCurveClient(connection, 'confirmed')
-  const pool = await client.state.getPoolByBaseMint(mint)
+  const pool = await findMeteoraPool(client, mint)
   if (!pool) return null
   const rawPool = pool.account as unknown as {
     poolState?: { config: PublicKey }
@@ -168,7 +170,7 @@ async function quoteMeteora(
     ? parseDecimalToUnits(amountText, 9)
     : parseDecimalToUnits(amountText, mintData.decimals)
   const quote = client.pool.swapQuote({
-    virtualPool: pool.account,
+    virtualPool: pool.account as never,
     config,
     swapBaseForQuote: side === 'sell',
     amountIn,
@@ -215,7 +217,7 @@ export async function buildTradeTransaction(
   const mint = new PublicKey(quote.mint)
   if (quote.route === 'meteora') {
     const client = new DynamicBondingCurveClient(connection, 'confirmed')
-    const pool = await client.state.getPoolByBaseMint(mint)
+    const pool = await findMeteoraPool(client, mint)
     if (!pool) throw new Error('Meteora pool disappeared. Quote again.')
     const swapTx = await client.pool.swap({
       owner: wallet,
@@ -308,9 +310,6 @@ export async function executeTrade(args: TradeArgs): Promise<string> {
   const signed = await args.wallet.signTransaction(tx)
   const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
   args.onStatus(`Trade sent ${signature}. Waiting confirmation...`)
-  await args.connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    'confirmed',
-  )
+  await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
   return `${quote.side === 'buy' ? 'Buy' : 'Sell'} confirmed on ${quote.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}.\nMint: ${quote.mint}\nExpected out: ${outText}\nSignature: ${signature}`
 }

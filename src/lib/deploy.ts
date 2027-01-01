@@ -12,6 +12,7 @@ import {
 import type { WalletContextState } from '@solana/wallet-adapter-react'
 import type { LaunchForm } from './types'
 import { signerFromSeed, type MintSigner } from './mintSigner'
+import { confirmSignature } from './rpc.ts'
 
 const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
 
@@ -245,7 +246,7 @@ export async function deployToken(args: DeployArgs): Promise<string> {
     const signed = await args.wallet.signTransaction!(item.tx)
     const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
     args.onStatus(`${item.label}: sent ${signature}. Waiting confirmation...`)
-    await args.connection.confirmTransaction({ signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight }, 'confirmed')
+    await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
     signatures.push(`${item.label}: ${signature}`)
   }
   return `Deploy confirmed.\nMint: ${args.mint.publicKey.toBase58()}\n${signatures.join('\n')}`
