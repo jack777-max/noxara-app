@@ -247,3 +247,14 @@ body::after{background:radial-gradient(520px 300px at 78% 12%,#5cc3ff30,transpar
 .liveStats div{border-radius:14px 24px 14px 24px}
 .coinCard{border-radius:16px 30px 16px 30px}
 .suffixFinder{border-radius:999px}
+
+/* Venue cards, each with its own picture and mark */
+.venueCard{position:relative;overflow:hidden}
+.venueCard svg{display:block;width:100%;height:86px;margin-bottom:12px;border-radius:13px;padding:8px;box-sizing:border-box}
+.vMeteora svg{background:radial-gradient(180px 90px at 75% 30%,#5cc3ff55,transparent 70%),linear-gradient(150deg,#0d2c42,#06141f)}
+.vPump svg{background:radial-gradient(180px 90px at 85% 15%,#8fd0ff44,transparent 70%),linear-gradient(150deg,#12242f,#071218)}
+.vKey svg{background:radial-gradient(180px 90px at 30% 50%,#dfe9f244,transparent 70%),linear-gradient(150deg,#1a2b38,#08131c)}
+.vLock svg{background:radial-gradient(180px 90px at 50% 20%,#5cc3ff44,transparent 70%),linear-gradient(150deg,#0e2a44,#06121f)}
+.venueTag{display:inline-block;font-size:10px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#9fdcff;border:1px solid #4e758b;border-radius:999px;padding:3px 9px;margin-bottom:8px;background:#5cc3ff1a}
+.vPump .venueTag{color:#dfe9f2}.vKey .venueTag{color:#ffffff}.vLock .venueTag{color:#7fd4ff}
+.venueCard b{display:block}
