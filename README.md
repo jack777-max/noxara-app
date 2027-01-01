@@ -1,6 +1,6 @@
 # Noxara
 
-Noxara is a Solana launchpad app for noxasol.fun. Platform token ticker is $NOXA, coming soon with no official contract address announced. Creators pick a vanity mint address, launch through Meteora DBC or pump.fun, and set a manual Fee Autopilot split for creator fees.
+Noxara is a Solana launchpad app for noxasol.fun. Creators pick a vanity mint address, launch through Meteora DBC or pump.fun, and set a manual Fee Autopilot split for creator fees.
 
 Buckets are creator, buyback burn, holder rewards, treasury, and team. Any bucket can be 0%. Creator can take 100%.
 
