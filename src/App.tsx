@@ -71,7 +71,7 @@ export default function App(){
  const [walletQuery,setWalletQuery]=useState(''); const [detectedTick,setDetectedTick]=useState(0)
  const [address,setAddress]=useState(''); const [walletName,setWalletName]=useState(''); const [balance,setBalance]=useState<number|null>(null); const [walletMsg,setWalletMsg]=useState('')
  const providerRef=useRef<any>(null); const standardRef=useRef<any>(null)
- const [mintAddress,setMintAddress]=useState(''); const [prefix,setPrefix]=useState(''); const [suffix,setSuffix]=useState(''); const [checked,setChecked]=useState(0); const [searching,setSearching]=useState(false); const [speed,setSpeed]=useState(0)
+ const [mintAddress,setMintAddress]=useState(''); const [prefix,setPrefix]=useState(''); const [suffix,setSuffix]=useState(''); const [homeSide,setHomeSide]=useState<'prefix'|'suffix'>('suffix'); const [checked,setChecked]=useState(0); const [searching,setSearching]=useState(false); const [speed,setSpeed]=useState(0)
  const [searchStatus,setSearchStatus]=useState('Ready. Mint secret stays only in this tab memory.')
  const [engine,setEngine]=useState('GPU probing (WebGPU)...')
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
@@ -221,7 +221,7 @@ export default function App(){
  function stopSearch(){gpuStopRef.current=true;stopWorkers();setSearching(false);setSpeed(0);setSearchStatus(`Search stopped after ${checked.toLocaleString()} addresses checked.`)}
  async function findVanity(){
   const p=prefix.trim().toLowerCase(),suf=suffix.trim().toLowerCase(),valid=/^[1-9a-km-z]*$/
-  if(p.length+suf.length>4){setSearchStatus('Vanity is capped at 4 characters total, prefix plus suffix, so phones do not lag or close the app. Example suffix: burn.');return}
+  if(p.length+suf.length>4){setSearchStatus('Vanity is capped at 4 characters total, prefix plus suffix, so your device does not lag. Example suffix: burn.');return}
   if(!p&&!suf){setSearchStatus('Fill prefix, suffix, or both. Example suffix: burn.');return}
   if(!valid.test(p)||!valid.test(suf)){setSearchStatus('Use base58 only. Characters 0, O, I, and l never appear in Solana addresses.');return}
   stopWorkers(); gpuStopRef.current=false
@@ -399,9 +399,14 @@ export default function App(){
    <div className="pill" style={{marginTop:22}}>Solana launchpad · Identity and fees by design</div>
    <h1>Choose your<br/><span>contract address.</span></h1>
    <p className="lead">Pick the letters. Set the fees. Launch.</p>
+   <div className="sideToggle" role="group" aria-label="Prefix or suffix">
+    <button type="button" className={homeSide==='prefix'?'on':''} disabled={searching} onClick={()=>{setHomeSide('prefix');setSuffix('')}}>Prefix</button>
+    <button type="button" className={homeSide==='suffix'?'on':''} disabled={searching} onClick={()=>{setHomeSide('suffix');setPrefix('')}}>Suffix</button>
+   </div>
    <form className="suffixFinder" onSubmit={e=>{e.preventDefault();homeFindRef.current=true;setHomeFind(true);findVanity()}}>
-    <span aria-hidden="true">…</span>
-    <input aria-label="Suffix" value={suffix} maxLength={4} placeholder="suffix" disabled={searching} onChange={e=>setSuffix(e.target.value)}/>
+    <span aria-hidden="true">{homeSide==='prefix'?'':'…'}</span>
+    <input aria-label={homeSide==='prefix'?'Prefix':'Suffix'} value={homeSide==='prefix'?prefix:suffix} maxLength={4} placeholder={homeSide==='prefix'?'e.g. nox':'e.g. burn'} disabled={searching} onChange={e=>homeSide==='prefix'?setPrefix(e.target.value):setSuffix(e.target.value)}/>
+    <span aria-hidden="true">{homeSide==='prefix'?'…':''}</span>
     <button className="btn" type="submit" disabled={searching}>{searching?'Finding...':'Find it'}</button>
    </form>
    <p className="muted suffixHint">Max 4 letters, prefix or suffix</p>
@@ -530,7 +535,7 @@ export default function App(){
    <div className="coinList">{board.newest.slice(0,4).map(boardCard)}</div>
   {section==='launch'&&<section className="faq"><div className="kicker">FAQ</div><h2>Questions before you launch</h2>
    {[
-    ['Which letters can I pick?','Prefix, suffix, or both, max 4 characters total so phones stay smooth. Solana addresses use base58, so 0, O, I, and l never appear. Case is ignored while searching.'],
+    ['Which letters can I pick?','Prefix, suffix, or both, max 4 characters total so your device stays smooth. Solana addresses use base58, so 0, O, I, and l never appear. Case is ignored while searching.'],
     ['Can someone take my CA?','Your found CA is not reserved on chain until you deploy it. Another person finding the exact same address is practically impossible, but only deploying locks it as your token.'],
     ['Where is the key after launch?','The mint secret lives only in this tab memory and co-signs deploy. After launch you do not need it again. Your wallet controls creator fees and trading.'],
     ['What if I close the tab?','Before deploy, closing the tab loses the found CA secret, so that exact CA cannot be launched. Search again for a new one. After deploy, the token is on chain and closing the tab changes nothing.'],

@@ -315,3 +315,7 @@ label{font-size:11px}
 .homeSections .homeCta h2{color:#ffffff}
 
 .suffixHint{margin:10px 4px 0;font-size:14px}
+.sideToggle{display:flex;gap:6px;margin-top:26px;max-width:520px}
+.sideToggle button{flex:1;padding:10px 14px;border-radius:999px;border:1px solid #4e758b;background:#071218d9;color:#c9d9e4;font-size:14px;font-weight:850;cursor:pointer}
+.sideToggle button.on{background:linear-gradient(135deg,#ffffff,#b9d9ec);color:#0b1c28;border-color:#ffffff;box-shadow:0 0 22px #5cc3ff66}
+.sideToggle+.suffixFinder{margin-top:10px}

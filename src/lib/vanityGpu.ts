@@ -295,13 +295,13 @@ export async function gpuAvailable(): Promise<boolean> {
   } catch { return false }
 }
 
-/** Suffix up to 4 chars on GPU. Nas reported a 6 char search lagging his phone until the app closed, so the search is capped at 4 total vanity characters and each dispatch is small with a frame yield between dispatches. Outcome says found, stopped, or why GPU is unavailable. */
+/** Suffix up to 4 chars on GPU. Nas reported a 6 char search lagging his device until the app closed, so the search is capped at 4 total vanity characters and each dispatch is small with a frame yield between dispatches. Outcome says found, stopped, or why GPU is unavailable. */
 export async function gpuVanitySearch(
   suffix: string,
   onProgress: (checked: number, speed: number) => void,
   isStopped: () => boolean,
 ): Promise<GpuOutcome> {
-  if (suffix.length > 4) return { kind: 'unavailable', reason: 'Vanity search is capped at 4 characters so phones do not lag or close the app' }
+  if (suffix.length > 4) return { kind: 'unavailable', reason: 'Vanity search is capped at 4 characters so your device does not lag' }
   const ready = await getDeviceAndPipeline().catch((e: any) => ({ error: String(e?.message || e) }))
   if ('error' in ready) return { kind: 'unavailable', reason: ready.error }
   const { device, pipeline, adapterLabel } = ready
@@ -407,7 +407,7 @@ export async function gpuVanitySearch(
     checked += perDispatch * DISPATCHES
     const elapsed = Math.max(0.001, (Date.now() - started) / 1000)
     onProgress(checked, Math.round(checked / elapsed))
-    // Yield a frame between dispatches so the phone UI stays alive and the
+    // Yield a frame between dispatches so the device UI stays alive and the
     // browser does not kill the tab under sustained GPU load.
     await new Promise(resolve => setTimeout(resolve, 16))
     if (found[0] === 1) {
