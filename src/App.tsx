@@ -397,12 +397,7 @@ export default function App(){
   </div></div>}
 
   {section==='launch'&&<header className="hero">
-   <div><div className="liveStats">
-    <div><b>{fmtUsd(homeStats.earnedByCreatorsUsd)}</b><span>Earned by creators · 24h</span></div>
-    <div><b>{homeStats.launched}</b><span>Launched</span></div>
-    <div><b>{homeStats.trades24h===null?'—':homeStats.trades24h.toLocaleString()}</b><span>Trades · 24h</span></div>
-    <div><b>{fmtUsd(homeStats.volume24hUsd)}</b><span>24h volume</span></div>
-   </div>
+   <div>
    <div className="pill" style={{marginTop:22}}>Solana launchpad · Identity and fees by design</div>
    <h1>Choose your<br/><span>contract address.</span></h1>
    <p className="lead">Pick the letters. Set the fees. Launch.</p>
