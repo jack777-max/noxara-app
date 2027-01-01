@@ -6,9 +6,9 @@ import { sha512 } from '@noble/hashes/sha2.js'
    and checks the suffix as pubkey integer mod 58^k without encoding.
    Secret scalar never leaves the tab. */
 
-const THREADS_GPU = 32768
-const THREADS_SWIFTSHADER = 8192
-const BATCH = 16
+const THREADS_GPU = 8192
+const THREADS_SWIFTSHADER = 4096
+const BATCH = 8
 const DISPATCHES = 1
 const L_ORDER = 7237005577332262213973186563042994240857116359379907606001950938285454250989n
 const P_FIELD = (1n << 255n) - 19n
@@ -295,13 +295,13 @@ export async function gpuAvailable(): Promise<boolean> {
   } catch { return false }
 }
 
-/** Suffix up to 6 chars on GPU. Outcome says found, stopped, or why GPU is unavailable. */
+/** Suffix up to 4 chars on GPU. Nas reported a 6 char search lagging his phone until the app closed, so the search is capped at 4 total vanity characters and each dispatch is small with a frame yield between dispatches. Outcome says found, stopped, or why GPU is unavailable. */
 export async function gpuVanitySearch(
   suffix: string,
   onProgress: (checked: number, speed: number) => void,
   isStopped: () => boolean,
 ): Promise<GpuOutcome> {
-  if (suffix.length > 6) return { kind: 'unavailable', reason: 'GPU suffix path supports up to 6 characters' }
+  if (suffix.length > 4) return { kind: 'unavailable', reason: 'Vanity search is capped at 4 characters so phones do not lag or close the app' }
   const ready = await getDeviceAndPipeline().catch((e: any) => ({ error: String(e?.message || e) }))
   if ('error' in ready) return { kind: 'unavailable', reason: ready.error }
   const { device, pipeline, adapterLabel } = ready
@@ -407,6 +407,9 @@ export async function gpuVanitySearch(
     checked += perDispatch * DISPATCHES
     const elapsed = Math.max(0.001, (Date.now() - started) / 1000)
     onProgress(checked, Math.round(checked / elapsed))
+    // Yield a frame between dispatches so the phone UI stays alive and the
+    // browser does not kill the tab under sustained GPU load.
+    await new Promise(resolve => setTimeout(resolve, 16))
     if (found[0] === 1) {
       // thread tid starts at tid*BATCH and advances BATCH per dispatch
       const offset = BigInt(found[1] * BATCH + (groupDispatch + found[3]) * BATCH + found[2])

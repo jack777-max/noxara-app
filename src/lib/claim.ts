@@ -314,6 +314,10 @@ export async function claimCreatorFee(args: ClaimArgs): Promise<string> {
   args.onStatus('Checking claimable fee on chain...')
   const info = await checkClaimable(args.connection, args.mintValue, wallet, args.choice ?? 'auto')
   if (!info.canClaim) throw new Error(info.claimBlockedReason ?? 'Nothing to claim right now.')
+  const gasBalance = await args.connection.getBalance(wallet, 'confirmed').catch(() => null)
+  if (gasBalance !== null && gasBalance < 10_000) {
+    throw new Error(`Claimable fee is ${lamportsToSol(info.claimableLamports)} SOL, but this wallet holds almost no SOL to pay the claim transaction gas, and the waiting fee cannot pay its own gas. Send a little SOL to this wallet first, then claim.`)
+  }
   args.onStatus(`Claimable ${lamportsToSol(info.claimableLamports)} SOL on ${info.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}. Building claim transaction...`)
   const tx = await buildClaimTransaction(args.connection, info, wallet)
   const latest = await args.connection.getLatestBlockhash('confirmed')

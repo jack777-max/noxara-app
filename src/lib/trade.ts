@@ -187,9 +187,34 @@ async function quoteMeteora(
     })
   } catch (error) {
     if (/liquidity.*insufficient|insufficient.*liquidity/i.test(error instanceof Error ? error.message : String(error))) {
-      throw new Error(side === 'sell'
-        ? 'This pool does not have enough SOL liquidity yet to sell that amount. Try a smaller sell amount, or wait for buys first.'
-        : 'This pool does not have enough token liquidity for that buy amount. Try a smaller buy amount.')
+      if (side === 'sell') {
+        // Tell the seller how much can actually leave the pool right now,
+        // instead of a dead end. Binary search the largest sell the curve
+        // still quotes, the pool SOL reserve is the hard ceiling.
+        let lo = new BN(0)
+        let hi = amountIn
+        for (let i = 0; i < 24; i++) {
+          const mid = lo.add(hi).div(new BN(2))
+          if (mid.isZero() || mid.eq(lo)) break
+          try {
+            const trial = client.pool.swapQuote({
+              virtualPool: pool.account as never, config,
+              swapBaseForQuote: true, amountIn: mid,
+              slippageBps: Math.round(slippagePct * 100),
+              hasReferral: false, eligibleForFirstSwapWithMinFee: false,
+              currentPoint,
+            })
+            if (trial.outputAmount.isZero()) hi = mid
+            else lo = mid
+          } catch { hi = mid }
+        }
+        const reserve = (pool.account as unknown as { poolState?: { quoteReserve?: BN } }).poolState?.quoteReserve
+        const reserveText = reserve ? ` The pool only holds about ${lamportsToSol(reserve)} SOL right now.` : ''
+        throw new Error(lo.isZero()
+          ? `This pool does not have enough SOL liquidity yet to sell.${reserveText} Wait for buys first.`
+          : `That sell is larger than this pool can pay out right now.${reserveText} The largest sell that quotes now is about ${unitsToDecimal(lo, mintData.decimals)} tokens. Sell that much or less, or wait for more buys.`)
+      }
+      throw new Error('This pool does not have enough token liquidity for that buy amount. Try a smaller buy amount.')
     }
     throw error
   }
@@ -387,6 +412,10 @@ export async function executeTrade(args: TradeArgs): Promise<string> {
   const wallet = args.wallet.publicKey
   if (!wallet || !args.wallet.signTransaction) throw new Error('Connect wallet first.')
   if (args.currency === 'USDC') return executeJupiterUsdc(args, wallet)
+  const gasBalance = await args.connection.getBalance(wallet, 'confirmed').catch(() => null)
+  if (gasBalance !== null && gasBalance < 10_000) {
+    throw new Error('This wallet holds almost no SOL to pay the trade transaction gas. Send a little SOL to this wallet first, then trade. Selling cannot pay its own gas from the sale proceeds.')
+  }
   args.onStatus('Quoting on chain...')
   const quote = await quoteTrade(args.connection, args.mintValue, args.side, args.amountText, args.slippagePct)
   const outText = quote.side === 'buy'

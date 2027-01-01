@@ -204,13 +204,14 @@ export default function App(){
  const vanityLength=prefix.trim().length+suffix.trim().length
  const variantCount=[...prefix.trim(),...suffix.trim()].reduce((a,ch)=>a*(/[a-z]/i.test(ch)?2:1),1)
  const expected=vanityLength?Math.pow(58,vanityLength)/variantCount:1
- const difficulty=vanityLength<=3?'easy':vanityLength===4?'medium':vanityLength===5?'hard':'very hard'
+ const difficulty=vanityLength<=3?'easy':'medium'
  const etaSeconds=speed>0?expected/speed:null
  function fmtEta(sec:number|null){if(sec===null)return 'measuring speed...';if(sec<2)return 'about a second';if(sec<90)return `about ${Math.round(sec)} seconds`;if(sec<5400)return `about ${Math.round(sec/60)} minutes`;return `about ${(sec/3600).toFixed(1)} hours`}
  function stopWorkers(){workersRef.current.forEach(w=>w.terminate());workersRef.current=[]}
  function stopSearch(){gpuStopRef.current=true;stopWorkers();setSearching(false);setSpeed(0);setSearchStatus(`Search stopped after ${checked.toLocaleString()} addresses checked.`)}
  async function findVanity(){
   const p=prefix.trim().toLowerCase(),suf=suffix.trim().toLowerCase(),valid=/^[1-9a-km-z]*$/
+  if(p.length+suf.length>4){setSearchStatus('Vanity is capped at 4 characters total, prefix plus suffix, so phones do not lag or close the app. Example suffix: burn.');return}
   if(!p&&!suf){setSearchStatus('Fill prefix, suffix, or both. Example suffix: burn.');return}
   if(!valid.test(p)||!valid.test(suf)){setSearchStatus('Use base58 only. Characters 0, O, I, and l never appear in Solana addresses.');return}
   stopWorkers(); gpuStopRef.current=false
@@ -239,7 +240,7 @@ export default function App(){
   startCpuSearch(p,suf,'GPU path is suffix only, prefix search uses CPU')
  }
  function startCpuSearch(p:string,suf:string,reason:string){
-  const workerCount=Math.max(1,Math.min(8,navigator.hardwareConcurrency||4))
+  const workerCount=Math.max(1,Math.min(4,navigator.hardwareConcurrency||4))
   const started=Date.now(); const perWorker=new Array(workerCount).fill(0)
   setChecked(0);setSpeed(0);setSearching(true);setEngine(`CPU fallback (${workerCount} workers), ${reason}`)
   setSearchStatus(`Searching on CPU with ${workerCount} workers in parallel because ${reason}. Matching ignores case, so the found address may show any capitalisation.`)
@@ -415,10 +416,10 @@ export default function App(){
 
   {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity contract address</h2>
    <p className="muted">Search start, end, or both together. The search runs automatically in your browser and the mint secret is never sent to a server.</p>
-   <div className="grid2"><div><label>Prefix, start of CA (leave empty for any start)</label><input value={prefix} maxLength={6} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
-   <div><label>Suffix, end of CA (leave empty for any end)</label><input value={suffix} maxLength={6} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
+   <div className="grid2"><div><label>Prefix, start of CA (leave empty for any start)</label><input value={prefix} maxLength={4} placeholder="e.g. nox" disabled={searching} onChange={e=>setPrefix(e.target.value)}/></div>
+   <div><label>Suffix, end of CA (leave empty for any end)</label><input value={suffix} maxLength={4} placeholder="e.g. burn" disabled={searching} onChange={e=>setSuffix(e.target.value)}/></div></div>
    <div className="result">Pattern {prefix.trim()||'…'}…{suffix.trim()||'…'} · Difficulty {difficulty} · {vanityLength} vanity characters · Expected about {Math.round(expected).toLocaleString()} attempts (case ignored) · Engine {engine} · Checked {checked.toLocaleString()}{searching||speed>0?` · Speed ${speed.toLocaleString()} addresses/sec · Estimated ${fmtEta(etaSeconds)}`:''}</div>
-   {vanityLength>=4&&<p className="warn">Honest estimate from live speed: {vanityLength} characters on the engine above. GPU suffix search runs up to 6 characters when WebGPU is available, CPU fallback is much slower. 3 characters is usually found in seconds. Search keeps running until you press Stop, and the checked counter and speed above are live.</p>}
+   {<p className="warn">Max 4 vanity characters total, prefix plus suffix, so phones do not lag or close the app. 3 characters is usually found in seconds, 4 can take longer. Search keeps running until you press Stop, and the checked counter and speed above are live.</p>}
    <div className="actions"><button className="btn" disabled={searching} onClick={findVanity}>{searching?'Searching...':'Search address'}</button><button className="btn secondary" disabled={!searching} onClick={stopSearch}>Stop</button><button className="btn secondary" onClick={randomMint}>Random mint</button></div>
    <p className="muted">{searchStatus}</p><div className="result">{mintAddress||'No mint selected yet'}</div>
    {mintAddress&&!searching&&<div className="nextPanel"><div className="kicker">Step 2 of 2</div><h3>Contract address ready</h3><p className="muted">Tap Launch this CA, then choose venue and pair, fill name, ticker, logo, banner, description, and website. This CA stays selected in preview.</p><div className="result">{mintAddress}</div><div className="actions"><button className="btn nextBtn" onClick={()=>{setLaunchStep(1);go('launch')}}>Launch this CA →</button><button className="btn secondary" onClick={()=>{navigator.clipboard.writeText(mintAddress);setCopied(true);setTimeout(()=>setCopied(false),1500)}}>{copied?'Copied':'Copy CA'}</button><button className="btn secondary" onClick={findVanity}>Search again</button></div></div>}
