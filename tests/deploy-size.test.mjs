@@ -65,3 +65,31 @@ const longSize = serializedTxSize(new Transaction().add(longCreateIx), payer)
 console.log(`long name create only bytes=${longSize}`)
 assert.ok(longSize <= MAX_TX_BYTES)
 console.log('deploy size tests passed')
+
+// Meteora DBC deploy sizes, same audit: config tx and pool plus first buy
+// must stay under the packet limit too.
+import { ActivationType, BaseFeeMode, CollectFeeMode, DammV2DynamicFeeMode, DynamicBondingCurveClient, MigrationFeeOption, MigrationOption, MigratedCollectFeeMode, TokenDecimal, TokenType, buildCurveWithMarketCap } from '@meteora-ag/dynamic-bonding-curve-sdk'
+const curve = buildCurveWithMarketCap({
+  token: { tokenType: TokenType.SPLToken, tokenBaseDecimal: TokenDecimal.SIX, tokenQuoteDecimal: 9, tokenAuthorityOption: 0, totalTokenSupply: 1_000_000_000, leftover: 0 },
+  fee: { baseFeeParams: { baseFeeMode: BaseFeeMode.FeeSchedulerLinear, feeSchedulerParam: { startingFeeBps: 300, endingFeeBps: 300, numberOfPeriod: 0, totalDuration: 0 } }, dynamicFeeEnabled: false, collectFeeMode: CollectFeeMode.QuoteToken, creatorTradingFeePercentage: 87, poolCreationFee: 0, enableFirstSwapWithMinFee: false },
+  migration: { migrationOption: MigrationOption.MET_DAMM_V2, migrationFeeOption: MigrationFeeOption.Customizable, migrationFee: { feePercentage: 0, creatorFeePercentage: 0 }, migratedPoolFee: { collectFeeMode: MigratedCollectFeeMode.QuoteToken, dynamicFee: DammV2DynamicFeeMode.Disabled, poolFeeBps: 300, compoundingFeeBps: 0 } },
+  liquidityDistribution: { partnerLiquidityPercentage: 0, partnerPermanentLockedLiquidityPercentage: 4, creatorLiquidityPercentage: 0, creatorPermanentLockedLiquidityPercentage: 96 },
+  lockedVesting: { totalLockedVestingAmount: 0, numberOfVestingPeriod: 0, cliffUnlockAmount: 0, totalVestingDuration: 0, cliffDurationFromMigrationTime: 0 },
+  activationType: ActivationType.Slot, initialMarketCap: 30, migrationMarketCap: 500,
+})
+const meteoraClient = new DynamicBondingCurveClient(connection, 'confirmed')
+const configKeypair = Keypair.generate()
+const { createConfigTx, createPoolWithFirstBuyTx } = await meteoraClient.partner.createConfigAndPoolWithFirstBuy({
+  payer, config: configKeypair.publicKey,
+  feeClaimer: new PublicKey('HW276Eu766oxVswfKYHJzuqYD9HTHc4LE3KBU417ARxE'),
+  leftoverReceiver: payer,
+  quoteMint: new PublicKey('So11111111111111111111111111111111111111112'),
+  ...curve,
+  preCreatePoolParam: { baseMint: mint.publicKey, name: 'Post-Quantum SVM', symbol: 'SOLJR', uri, poolCreator: payer },
+  firstBuyParam: { buyer: payer, buyAmount: new BN(LAMPORTS_PER_SOL), minimumAmountOut: new BN(1), referralTokenAccount: null },
+})
+const configSize = serializedTxSize(createConfigTx, payer)
+const poolSize = serializedTxSize(createPoolWithFirstBuyTx, payer)
+console.log(`meteora createConfig bytes=${configSize}, createPool+firstBuy bytes=${poolSize}`)
+assert.ok(configSize <= MAX_TX_BYTES && poolSize <= MAX_TX_BYTES)
+console.log('meteora deploy size tests passed')
