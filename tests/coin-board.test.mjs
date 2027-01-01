@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { buildCoinBoard, fetchBoardMarkets, isGraduated } from '../src/lib/coinBoard.ts'
+import { buildCoinBoard, fetchBoardMarkets } from '../src/lib/coinBoard.ts'
 
 const coin = (mint, m) => ({
   mint, name: mint, symbol: mint.toUpperCase(), route: 'pump', wallet: 'w', deployedAt: null,
@@ -17,15 +17,13 @@ const c = coin('ccc', { mcap: 20000, vol: 999, tx: 99, created: 2000, dex: 'pump
 const d = coin('ddd', null)
 
 const board = buildCoinBoard([a, b, c, d])
-assert.equal(board.king.mint, 'bbb', 'king is highest mcap still on curve, graduated excluded')
+assert.deepEqual(Object.keys(board).sort(), ['active','newest','volume'], 'only New Volume Active sections')
 assert.deepEqual(board.newest.map(x => x.mint), ['bbb', 'ccc', 'aaa', 'ddd'], 'new sorted by pair age')
 assert.deepEqual(board.volume.map(x => x.mint), ['ccc', 'aaa', 'bbb'], 'volume sorted by 24h volume, no-data coin excluded')
 assert.deepEqual(board.active.map(x => x.mint), ['ccc', 'bbb', 'aaa'], 'active sorted by 24h trades')
-assert.equal(isGraduated(c), true)
-assert.equal(isGraduated(a), false)
 
 const empty = buildCoinBoard([])
-assert.equal(empty.king, null)
+assert.deepEqual(Object.keys(empty).sort(), ['active','newest','volume'])
 assert.deepEqual(empty.newest, [])
 
 let called = ''

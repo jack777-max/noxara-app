@@ -77,7 +77,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState<Pair>('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
- const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState(''); const [coinImages,setCoinImages]=useState<Record<string,string>>({})
+ const [boardMarkets,setBoardMarkets]=useState<Map<string,TokenMarket>>(new Map()); const [boardMsg,setBoardMsg]=useState(''); const [boardTab,setBoardTab]=useState<'new'|'volume'|'active'>('new'); const [coinImages,setCoinImages]=useState<Record<string,string>>({})
  const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [usdcBalance,setUsdcBalance]=useState<number|null>(null); const [holding,setHolding]=useState<number|null>(null); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [quoteBusy,setQuoteBusy]=useState(false); const [quoteTick,setQuoteTick]=useState(0); const quoteSeqRef=useRef(0); const [tradeMsg,setTradeMsg]=useState('');
  const [swapMarket,setSwapMarket]=useState<TokenMarket|null>(null); const [swapMarketMsg,setSwapMarketMsg]=useState('')
  const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
@@ -319,13 +319,11 @@ export default function App(){
    return <button key={c.mint} className="coinRow" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:img})}>
      {img?<img className="coinLogoBig" src={img} alt=""/>:<span className="coinLogoBig coinLogoFallback">{c.symbol.slice(0,1)}</span>}
      <span className="coinMain"><b>{c.name} <span className="purple">${c.symbol}</span></b><small>{c.route==='meteora'?'Meteora':'pump.fun'} · Vol {fmtUsd(m?.volume24hUsd??null)}</small></span>
-     <span className="coinNums"><b>{fmtUsd(m?.marketCapUsd??null)}</b><small className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</small></span>
+     <span className="coinNums"><b><small className="mcLabel">MC</small> {fmtUsd(m?.marketCapUsd??null)}</b><small className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</small></span>
    </button>
  }
- const boardSection=(title:string,coins:BoardCoin[],empty:string)=><>
-   <h3>{title}</h3>
-   {coins.length>0?<div className="coinList">{coins.map(boardCard)}</div>:<div className="empty">{empty}</div>}
- </>
+ const boardTabs=[{id:'new',label:'New',coins:board.newest,empty:'No coin yet.'},{id:'volume',label:'Volume',coins:board.volume,empty:'No volume yet.'},{id:'active',label:'Active',coins:board.active,empty:'No trades yet.'}] as const
+ const activeBoard=boardTabs.find(t=>t.id===boardTab)??boardTabs[0]
  const swapPanel=<div className="swapPanel"><h3>Swap · Buy / Sell</h3>
    <label>Token CA</label>
    <input value={tradeMint} placeholder="Paste token CA" onChange={e=>{setTradeMint(e.target.value);setTradeQuote(null)}}/>
@@ -402,14 +400,16 @@ export default function App(){
 
   {section==='coins'&&<section id="coins" className="card"><div className="kicker">Coins</div><h2>Coins</h2>
    
+   <div className="searchRow"><input placeholder="Search name, ticker, or CA" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
+   {coins.length>0?<div className="coinList">{coins.map((p:any)=>{const ch=Number(p.priceChange?.h24);return <button key={p.pairAddress} className="coinRow" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>
+     {p.info?.imageUrl?<img className="coinLogoBig" src={p.info.imageUrl} alt=""/>:<span className="coinLogoBig coinLogoFallback">{String(p.baseToken?.symbol||'?').slice(0,1)}</span>}
+     <span className="coinMain"><b>{p.baseToken?.name} <span className="purple">${p.baseToken?.symbol}</span></b><small>{p.dexId} · Vol {fmtUsd(Number(p.volume?.h24)||null)}</small></span>
+     <span className="coinNums"><b><small className="mcLabel">MC</small> {fmtUsd(Number(p.marketCap??p.fdv)||null)}</b><small className={!Number.isFinite(ch)||ch===0?'trendFlat':ch>0?'trendUp':'trendDown'}>{Number.isFinite(ch)?`${ch>0?'+':''}${ch.toFixed(1)}%`:'—'}</small></span>
+   </button>})}</div>:<>
+   <div className="boardTabs">{boardTabs.map(t=><button key={t.id} className={`boardTab ${boardTab===t.id?'active':''}`} onClick={()=>setBoardTab(t.id)}>{t.label}</button>)}</div>
    {boardMsg&&<p className="muted">{boardMsg}</p>}
-   {board.king&&<><h3>King of the hill</h3><div className="coinList">{boardCard(board.king)}</div></>}
-   {boardSection('New',board.newest,'No coin yet.')}
-   {boardSection('Volume',board.volume,'No volume yet.')}
-   {boardSection('Active',board.active,'No trades yet.')}
-   <h3>Search</h3>
-   <div className="searchRow"><input placeholder="Name, ticker, or contract address" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
-   <p className="muted">{coinMsg}</p><div className="coinGrid">{coins.map((p:any)=><div key={p.pairAddress} className="coin"><b>{p.info?.imageUrl&&<img className="coinLogo" src={p.info.imageUrl} alt=""/>}{p.baseToken?.name} <span>${p.baseToken?.symbol}</span></b><small>{p.dexId} · liquidity ${Number(p.liquidity?.usd||0).toLocaleString()} · 24h volume ${Number(p.volume?.h24||0).toLocaleString()}</small><code>{p.baseToken?.address}</code><div className="actions"><button className="btn" onClick={()=>openToken(p.baseToken?.address||'',{name:p.baseToken?.name,symbol:p.baseToken?.symbol,image:p.info?.imageUrl||''})}>Open coin · Swap</button><a className="btn secondary" href={p.url} target="_blank" rel="noreferrer">DexScreener</a></div></div>)}</div>
+   {activeBoard.coins.length>0?<div className="coinList">{activeBoard.coins.map(boardCard)}</div>:<div className="empty">{activeBoard.empty}</div>}
+   </>}
   </section>}
 
   {section==='search'&&<section id="search" className="card"><div className="kicker">Search</div><h2>Vanity CA</h2>

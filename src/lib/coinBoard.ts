@@ -11,17 +11,9 @@ export interface BoardCoin {
 }
 
 export interface CoinBoard {
-  king: BoardCoin | null
   newest: BoardCoin[]
   volume: BoardCoin[]
   active: BoardCoin[]
-}
-
-/** Venues a coin only reaches after leaving its bonding curve. */
-const GRADUATED_DEX = new Set(['pumpswap', 'raydium', 'orca', 'raydium-clmm', 'raydium-cpmm'])
-
-export function isGraduated(coin: BoardCoin): boolean {
-  return !!coin.market && GRADUATED_DEX.has(coin.market.dexId.toLowerCase())
 }
 
 function createdAt(coin: BoardCoin): number {
@@ -30,15 +22,10 @@ function createdAt(coin: BoardCoin): number {
 
 /**
  * Launchpad style board from real DexScreener data.
- * King of the hill is the highest market cap still on its curve.
  * New is newest pair first, Volume is highest 24h volume first,
  * Active is most 24h trades first, like Pons and pump.fun boards.
  */
 export function buildCoinBoard(coins: BoardCoin[]): CoinBoard {
-  const onCurve = coins.filter(c => !isGraduated(c))
-  const king = onCurve
-    .filter(c => (c.market?.marketCapUsd ?? 0) > 0)
-    .sort((a, b) => (b.market!.marketCapUsd ?? 0) - (a.market!.marketCapUsd ?? 0))[0] ?? null
   const newest = [...coins].sort((a, b) => createdAt(b) - createdAt(a))
   const volume = coins
     .filter(c => (c.market?.volume24hUsd ?? 0) > 0)
@@ -46,7 +33,7 @@ export function buildCoinBoard(coins: BoardCoin[]): CoinBoard {
   const active = coins
     .filter(c => (c.market?.txns24h ?? 0) > 0)
     .sort((a, b) => (b.market!.txns24h ?? 0) - (a.market!.txns24h ?? 0))
-  return { king, newest, volume, active }
+  return { newest, volume, active }
 }
 
 /** One DexScreener call for every board coin, deepest pair per mint. */
