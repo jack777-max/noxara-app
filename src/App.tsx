@@ -318,8 +318,8 @@ export default function App(){
    const img=coinImages[c.mint]||m?.imageUrl||''
    return <button key={c.mint} className="coinRow" onClick={()=>openToken(c.mint,{name:c.name,symbol:c.symbol,route:c.route,wallet:c.wallet,image:img})}>
      {img?<img className="coinLogoBig" src={img} alt=""/>:<span className="coinLogoBig coinLogoFallback">{c.symbol.slice(0,1)}</span>}
-     <span className="coinMain"><b>{c.name}</b><small>${c.symbol} · {c.route==='meteora'?'Meteora':'pump.fun'}</small></span>
-     <span className="coinNums"><b>{fmtUsd(m?.marketCapUsd??null)}</b><small>MC · Vol {fmtUsd(m?.volume24hUsd??null)} · <span className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</span></small></span>
+     <span className="coinMain"><b>{c.name} <span className="purple">${c.symbol}</span></b><small>{c.route==='meteora'?'Meteora':'pump.fun'} · Vol {fmtUsd(m?.volume24hUsd??null)}</small></span>
+     <span className="coinNums"><b>{fmtUsd(m?.marketCapUsd??null)}</b><small className={trend}>{ch===null?'—':`${ch>0?'+':''}${ch.toFixed(1)}%`}</small></span>
    </button>
  }
  const boardSection=(title:string,coins:BoardCoin[],empty:string)=><>
