@@ -4,6 +4,10 @@ import { Keypair, PublicKey, Transaction, VersionedTransaction } from '@solana/w
 import { getWallets } from '@wallet-standard/app'
 import { ROUTE_FEES, splitTotal, type FeeSplit, type LaunchForm, type Route } from './lib/types'
 import { deployToken, simulateDeploy } from './lib/deploy'
+import {
+ checkClaimable, claimCreatorFee, humanizeClaimError, lamportsToSol, loadLaunchRecords,
+ saveLaunchRecord, type ClaimRouteChoice, type ClaimableInfo, type LaunchRecord,
+} from './lib/claim'
 import { uploadMetadata } from './lib/metadata'
 import { redistributeSplit } from './lib/split'
 import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSigner'
@@ -61,6 +65,10 @@ export default function App(){
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
  const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
+ const [launches,setLaunches]=useState<LaunchRecord[]>(()=>{try{return loadLaunchRecords(localStorage)}catch{return[]}})
+ const [claimMint,setClaimMint]=useState(''); const [claimRoute,setClaimRoute]=useState<ClaimRouteChoice>('auto')
+ const [claimInfo,setClaimInfo]=useState<ClaimableInfo|null>(null); const [claimBusy,setClaimBusy]=useState(false)
+ const [claimMsg,setClaimMsg]=useState('Paste your token CA, then tap Check claimable. Noxara reads the waiting creator fee on chain before any claim.')
  const [form,setForm]=useState<LaunchForm>({name:'',symbol:'',description:'',metadataUri:'',website:'',twitter:'',telegram:'',route:'meteora',initialBuySol:'0',split:{creator:40,buybackBurn:25,holderRewards:15,treasury:10,team:10},treasuryWallet:'',teamWallet:''})
  const total=splitTotal(form.split); const fee=ROUTE_FEES[form.route]; const creatorFee=volume*fee.creatorPct/100
  const platformFee=form.route==='meteora'?volume*0.00312:0
@@ -187,7 +195,10 @@ export default function App(){
  }
  function randomMint(){const kp=Keypair.generate();mintRef.current=signerFromSeed(kp.publicKey.toBase58(),kp.secretKey.slice(0,32));setMintAddress(kp.publicKey.toBase58());setSearchStatus('Random mint ready. Secret key is only in tab memory and will co-sign deploy.')}
  async function ensureMetadataUri(){if(form.metadataUri.trim())return form.metadataUri.trim();if(!imageFile)throw new Error('Add a metadata URI, or choose an image after PINATA_JWT is set on the server.');setStatus('Uploading image and metadata...');const uri=await uploadMetadata(form,imageFile,bannerFile);patch({metadataUri:uri});return uri}
- async function run(simulateOnly:boolean){setBusy(true);try{if(!address)throw new Error('Connect wallet first.');if(total!==100)throw new Error(`Fee split must total 100%. Current total is ${total}%.`);if(!mintRef.current)randomMint();const uri=await ensureMetadataUri();const args={connection,wallet:walletShim,form:{...form,metadataUri:uri},mint:mintRef.current!,onStatus:setStatus};setStatus(simulateOnly?await simulateDeploy(args):await deployToken(args))}catch(e){setStatus(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
+ async function run(simulateOnly:boolean){setBusy(true);try{if(!address)throw new Error('Connect wallet first.');if(total!==100)throw new Error(`Fee split must total 100%. Current total is ${total}%.`);if(!mintRef.current)randomMint();const uri=await ensureMetadataUri();const args={connection,wallet:walletShim,form:{...form,metadataUri:uri},mint:mintRef.current!,onStatus:setStatus};if(simulateOnly){setStatus(await simulateDeploy(args))}else{const result=await deployToken(args);const record:LaunchRecord={mint:mintRef.current!.publicKey.toBase58(),route:form.route,name:form.name.trim(),symbol:form.symbol.trim().toUpperCase(),wallet:address,deployedAt:Date.now()};try{setLaunches(saveLaunchRecord(localStorage,record))}catch{setLaunches(prev=>[record,...prev.filter(r=>r.mint!==record.mint)])}setClaimMint(record.mint);setClaimRoute(record.route);setClaimInfo(null);setClaimMsg('Launch saved in this browser. Open Creator earnings, tap Check claimable, then Claim fee when creator fee is waiting.');setStatus(`${result}\nSaved to Creator earnings in this browser for fee claiming.`)} }catch(e){setStatus(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
+ async function checkClaim(mintValue=claimMint,routeChoice=claimRoute){if(!address){setClaimMsg('Connect the deployer wallet first, then check claimable.');setWalletOpen(true);return}setClaimBusy(true);setClaimMsg('Reading waiting creator fee on chain...');try{const info=await checkClaimable(connection,mintValue,new PublicKey(address),routeChoice);setClaimInfo(info);setClaimMsg(info.canClaim?`Claimable found on ${info.route==='meteora'?'Meteora DBC':'pump.fun'}. Tap Claim fee, simulation runs first, then your wallet asks for signature.`:(info.claimBlockedReason||'Nothing to claim right now.'))}catch(e){setClaimInfo(null);setClaimMsg(humanizeClaimError(e))}finally{setClaimBusy(false)}}
+ async function runClaim(){if(!address){setClaimMsg('Connect the deployer wallet first, then claim.');setWalletOpen(true);return}setClaimBusy(true);try{const result=await claimCreatorFee({connection,wallet:walletShim,mintValue:claimMint,choice:claimRoute,onStatus:setClaimMsg});setClaimMsg(result);const info=await checkClaimable(connection,claimMint,new PublicKey(address),claimRoute).catch(()=>null);setClaimInfo(info)}catch(e){setClaimMsg(humanizeClaimError(e))}finally{setClaimBusy(false)}}
+ function pickLaunch(record:LaunchRecord){setClaimMint(record.mint);setClaimRoute(record.route);setClaimInfo(null);if(address)checkClaim(record.mint,record.route);else setClaimMsg('Connect the deployer wallet first, then tap Check claimable.')}
  function downloadManifest(){const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='noxara-launch-manifest.json';a.click();URL.revokeObjectURL(url)}
  async function searchCoins(){if(!coinQuery.trim())return;setCoinMsg('Searching live Solana pairs...');try{const r=await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(coinQuery.trim())}`);const j=await r.json();const pairs=(j.pairs||[]).filter((p:any)=>p.chainId==='solana').slice(0,12);setCoins(pairs);setCoinMsg(pairs.length?`${pairs.length} Solana pairs found.`:'No Solana pair found for that search.')}catch{setCoinMsg('Coin search could not reach DexScreener. Try again.')} }
  const lockDate=new Date(Date.now()+Number(lockDays||0)*86400000).toLocaleDateString()
@@ -325,8 +336,30 @@ export default function App(){
    <button className="btn secondary" onClick={downloadManifest}>Save plan in manifest</button></section>
 
   <section id="creator" className="card"><div className="kicker">Creator</div><h2>Creator earnings</h2>
-   {address?<><div className="result">{address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div><div className="big">Your earnings $0.00</div><div className="empty">No coin launched through Noxara from this wallet yet, so there are no creator fees to claim.</div><button className="btn" disabled>Claim all</button></>
-   :<><p className="muted">Connect wallet to see creator earnings for that address.</p><button className="btn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>
+   <p className="muted">Claim creator fee here. Connect the deployer wallet, pick your launch or paste the token CA, tap Check claimable, then Claim fee. Simulation runs before your wallet signs, and the fee lands in the creator wallet, not the Noxara platform wallet. Keep a little SOL in the deployer wallet for the claim transaction fee.</p>
+   {address?<div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div>
+   :<div className="actions"><button className="btn" onClick={()=>setWalletOpen(true)}>Connect deployer wallet</button></div>}
+   {launches.length>0?<><h3>Launched from this browser</h3><div className="coinGrid">{launches.map(r=><button key={r.mint} className="coin" style={{textAlign:'left',cursor:'pointer'}} onClick={()=>pickLaunch(r)}><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><small>{address&&r.wallet!==address?'Deployer wallet differs from connected wallet':`Deployer ${short(r.wallet)}`} · tap to check claimable</small></button>)}</div></>
+   :<div className="empty">No launch saved in this browser yet. After a deploy confirms here it appears above. Launched from another browser or wallet app? Paste the token CA below.</div>}
+   <label>Token contract address (mint CA)</label>
+   <input value={claimMint} placeholder="Paste token CA" onChange={e=>{setClaimMint(e.target.value);setClaimInfo(null)}}/>
+   <label>Route</label>
+   <div className="routeGrid">{([['auto','Auto detect'],['meteora','Meteora DBC'],['pump','pump.fun']] as Array<[ClaimRouteChoice,string]>).map(([value,label])=><button key={value} className={`route ${claimRoute===value?'active':''}`} onClick={()=>{setClaimRoute(value);setClaimInfo(null)}}><b>{label}</b></button>)}</div>
+   <div className="actions">
+    <button className="btn secondary" disabled={claimBusy||!claimMint.trim()} onClick={()=>checkClaim()}>{claimBusy?'Checking...':'Check claimable'}</button>
+    <button className="btn" disabled={claimBusy||!claimInfo?.canClaim} onClick={runClaim}>Claim fee</button>
+   </div>
+   {claimInfo&&<div className="result">
+    Route {claimInfo.route==='meteora'?'Meteora DBC':'pump.fun'} · Mint {claimInfo.mint}<br/>
+    Claimable waiting: {lamportsToSol(claimInfo.claimableLamports)} SOL<br/>
+    {claimInfo.shareholders?<>Your share to this wallet: {lamportsToSol(claimInfo.yourLamports)} SOL<br/>Shareholders: {claimInfo.shareholders.map(s=>`${short(s.address)} ${(s.shareBps/100).toFixed(2)}%`).join(' · ')}<br/></>:<>To this wallet: {lamportsToSol(claimInfo.yourLamports)} SOL<br/></>}
+    {!claimInfo.claimableBaseUnits.isZero()&&<>Plus base token fee: {claimInfo.claimableBaseUnits.toString()} smallest units<br/></>}
+    Creator {claimInfo.creator}<br/>{claimInfo.detail}
+    {claimInfo.claimBlockedReason&&<><br/>Claim is off because: {claimInfo.claimBlockedReason}</>}
+   </div>}
+   {!claimInfo&&<p className="muted small">Claim fee stays off until Check claimable finds waiting fee for the connected wallet.</p>}
+   <div className="result" style={{whiteSpace:'pre-wrap'}}>{claimMsg}</div>
+  </section>
 
   <section id="portfolio" className="card"><div className="kicker">Portfolio</div><h2>Your Noxara portfolio</h2>
    {address?<><div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div><div className="empty">No deployed Noxara tokens found for this wallet yet.</div><div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></>
