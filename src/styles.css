@@ -75,3 +75,10 @@ nav{z-index:40}.iconBtn{background:#17102c;color:#fff;border:1px solid var(--lin
 #token .stats b.trendUp,.trendUp{color:#149e5f}
 #token .stats b.trendDown,.trendDown{color:#ea3943}
 #token .stats b.trendFlat,.trendFlat{color:#f6f4fb}
+
+.presetRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.presetBtn{border:1px solid #5a4f8a;background:#17102c;color:#e9e6f4;border-radius:999px;padding:8px 15px;font-weight:900;cursor:pointer}
+.presetBtn:hover,.presetBtn.active{background:linear-gradient(135deg,#f6f4fb,#a79fc4 55%,#e9e6f4);color:#17122b;border-color:#cfc9e6}
+.presetRow small{color:var(--muted)}
+.receiveLine{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;padding:13px 15px;border:1px solid #4a4270;border-radius:15px;background:#0d0919;color:#c9c2e4}
+.receiveLine b{color:#f6f4fb;word-break:break-all;text-align:right}

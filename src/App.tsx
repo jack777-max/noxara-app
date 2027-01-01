@@ -9,7 +9,7 @@ import {
  saveLaunchRecord, type ClaimRouteChoice, type ClaimableInfo, type LaunchRecord,
 } from './lib/claim'
 import { uploadMetadata } from './lib/metadata'
-import { executeTrade, quoteTrade, unitsToDecimal, type TradeCurrency, type TradeQuote, type TradeSide } from './lib/trade'
+import { executeTrade, formatAmountInput, percentAmount, quoteTrade, unitsToDecimal, USDC_MINT, type TradeCurrency, type TradeQuote, type TradeSide } from './lib/trade'
 import { redistributeSplit } from './lib/split'
 import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSigner'
 import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
@@ -68,7 +68,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
- const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [tradeMsg,setTradeMsg]=useState('Paste a token CA launched on Meteora DBC or pump.fun, choose buy or sell, then tap Get quote.');
+ const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeCurrency,setTradeCurrency]=useState<TradeCurrency>('SOL'); const [usdcBalance,setUsdcBalance]=useState<number|null>(null); const [holding,setHolding]=useState<number|null>(null); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [tradeMsg,setTradeMsg]=useState('Paste a token CA launched on Meteora DBC or pump.fun, choose buy or sell, then tap Get quote.');
  const [detailMint,setDetailMint]=useState(''); const [detailMeta,setDetailMeta]=useState<{name:string;symbol:string;route:Route|'auto';wallet:string;image:string}>({name:'',symbol:'',route:'auto',wallet:'',image:''}); const [market,setMarket]=useState<TokenMarket|null>(null); const [marketMsg,setMarketMsg]=useState(''); const [detailCopied,setDetailCopied]=useState(false); const [linkCopied,setLinkCopied]=useState(false)
  const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
  const [launches,setLaunches]=useState<LaunchRecord[]>(()=>{try{return loadLaunchRecords(localStorage)}catch{return[]}})
@@ -94,7 +94,8 @@ export default function App(){
 
  useEffect(()=>{probeGpu().then(r=>setEngine(r.available?`GPU ready (${r.label})`:`CPU fallback, ${r.label}`)).catch(()=>setEngine('CPU fallback, GPU probe failed'))},[])
  useEffect(()=>{const t=setInterval(()=>setDetectedTick(x=>x+1),1500); const onScroll=()=>{const h=document.documentElement; setScrollPct(h.scrollTop/Math.max(1,h.scrollHeight-h.clientHeight))}; addEventListener('scroll',onScroll,{passive:true}); onScroll(); return ()=>{clearInterval(t);removeEventListener('scroll',onScroll)}},[])
- useEffect(()=>{if(!address){setBalance(null);return} connection.getBalance(new PublicKey(address)).then(v=>setBalance(v/1e9)).catch(()=>setBalance(null))},[address,connection])
+ useEffect(()=>{if(!address){setBalance(null);setUsdcBalance(null);return} const owner=new PublicKey(address); connection.getBalance(owner).then(v=>setBalance(v/1e9)).catch(()=>setBalance(null)); connection.getParsedTokenAccountsByOwner(owner,{mint:USDC_MINT}).then(r=>setUsdcBalance(r.value.reduce((a,x)=>a+(x.account.data.parsed.info.tokenAmount.uiAmount||0),0))).catch(()=>setUsdcBalance(null))},[address,connection])
+ useEffect(()=>{if(!address||!tradeMint.trim()){setHolding(null);return} let mint:PublicKey; try{mint=new PublicKey(tradeMint.trim())}catch{setHolding(null);return} connection.getParsedTokenAccountsByOwner(new PublicKey(address),{mint}).then(r=>setHolding(r.value.reduce((a,x)=>a+(x.account.data.parsed.info.tokenAmount.uiAmount||0),0))).catch(()=>setHolding(null))},[address,tradeMint,connection])
 
  const standardWallets=useMemo(()=>{try{return getWallets().get().filter((w:any)=>w.chains?.some((c:string)=>c.startsWith('solana')))}catch{return[]}},[detectedTick])
  const walletRows=useMemo(()=>{
@@ -232,13 +233,33 @@ export default function App(){
  async function searchCoins(){if(!coinQuery.trim())return;setCoinMsg('Searching live Solana pairs...');try{const r=await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(coinQuery.trim())}`);const j=await r.json();const pairs=(j.pairs||[]).filter((p:any)=>p.chainId==='solana').slice(0,12);setCoins(pairs);setCoinMsg(pairs.length?`${pairs.length} Solana pairs found.`:'No Solana pair found for that search.')}catch{setCoinMsg('Coin search could not reach DexScreener. Try again.')} }
  const lockDate=new Date(Date.now()+Number(lockDays||0)*86400000).toLocaleDateString()
 
+ function applyPercent(pct:number){
+   if(!address){setTradeMsg('Connect wallet first, percent presets use your real balance and holding.');setWalletOpen(true);return}
+   if(tradeSide==='buy'){
+     const bal=tradeCurrency==='SOL'?balance:usdcBalance
+     if(bal===null){setTradeMsg(`Reading your ${tradeCurrency} balance, tap percent again in a moment.`);return}
+     const amt=percentAmount(bal,pct,tradeCurrency==='SOL'?0.01:0)
+     if(amt<=0){setTradeMsg(pct>=100&&tradeCurrency==='SOL'?'Balance too small, 100 percent keeps 0.01 SOL back for fees.':'No balance to buy with yet.');return}
+     setTradeAmount(formatAmountInput(amt))
+   }else{
+     if(holding===null){setTradeMsg('Reading your token holding, tap percent again in a moment.');return}
+     const amt=percentAmount(holding,pct)
+     if(amt<=0){setTradeMsg('Connected wallet does not hold this token yet.');return}
+     setTradeAmount(formatAmountInput(amt))
+   }
+   setTradeQuote(null)
+ }
  const swapPanel=<div className="swapPanel"><h3>Swap · Buy / Sell</h3>
    <label>Token contract address (mint CA)</label>
    <input value={tradeMint} placeholder="Paste token CA" onChange={e=>{setTradeMint(e.target.value);setTradeQuote(null)}}/>
    <div className="routeGrid">{(['buy','sell'] as TradeSide[]).map(side=><button key={side} className={`route ${tradeSide===side?'active':''}`} onClick={()=>{setTradeSide(side);setTradeQuote(null)}}><b>{side==='buy'?'Buy':'Sell'}</b></button>)}</div>
    <div className="currencyRow"><span>Pay / receive</span>{(['SOL','USDC'] as TradeCurrency[]).map(c=><button key={c} className={`currencyBtn ${tradeCurrency===c?'active':''}`} onClick={()=>{setTradeCurrency(c);setTradeQuote(null)}}>{c}</button>)}<small>{tradeCurrency==='USDC'?'USDC routes through Jupiter into the SOL curve.':'Direct on the SOL curve.'}</small></div>
-   <div className="grid2"><div><label>{tradeSide==='buy'?`Amount ${tradeCurrency} to spend`:'Amount tokens to sell'}</label><input inputMode="decimal" value={tradeAmount} onChange={e=>{setTradeAmount(e.target.value);setTradeQuote(null)}}/></div>
-   <div><label>Slippage percent</label><input inputMode="decimal" value={tradeSlippage} onChange={e=>{setTradeSlippage(e.target.value);setTradeQuote(null)}}/></div></div>
+   <div className="grid2"><div><label>{tradeSide==='buy'?`Pay with · amount ${tradeCurrency}`:'Sell · amount tokens'}</label><input inputMode="decimal" value={tradeAmount} onChange={e=>{setTradeAmount(e.target.value);setTradeQuote(null)}}/></div>
+   <div><label>Slippage percent</label><input inputMode="decimal" value={tradeSlippage} onChange={e=>{setTradeSlippage(e.target.value);setTradeQuote(null)}}/>
+   <div className="presetRow">{[0.5,1,3].map(v=><button key={v} className={`presetBtn ${Number(tradeSlippage)===v?'active':''}`} onClick={()=>{setTradeSlippage(String(v));setTradeQuote(null)}}>{v}%</button>)}</div></div></div>
+   <div className="presetRow">{[10,25,50,75,100].map(pct=><button key={pct} className="presetBtn" onClick={()=>applyPercent(pct)}>{pct}%</button>)}
+   <small>{!address?'Connect wallet, presets use your balance and holding.':tradeSide==='buy'?`Balance ${tradeCurrency==='SOL'?(balance===null?'reading...':`${balance.toFixed(4)} SOL`):(usdcBalance===null?'reading...':`${usdcBalance.toFixed(2)} USDC`)}${tradeCurrency==='SOL'?' · 100% keeps 0.01 SOL for fees':''}`:`You hold ${holding===null?'reading...':`${holding.toLocaleString()} tokens`}`}</small></div>
+   <div className="receiveLine"><span>You receive</span><b>{tradeQuote?(tradeQuote.side==='buy'?`${unitsToDecimal(tradeQuote.amountOut,tradeQuote.tokenDecimals)} tokens`:`${tradeQuote.currency==='USDC'?unitsToDecimal(tradeQuote.amountOut,6):lamportsToSol(tradeQuote.amountOut)} ${tradeQuote.currency}`):'tap Get quote'}</b></div>
    <div className="actions"><button className="btn secondary" disabled={tradeBusy||!tradeMint.trim()} onClick={getTradeQuote}>{tradeBusy?'Working...':'Get quote'}</button>
    <button className="btn" disabled={tradeBusy||!tradeQuote} onClick={runTrade}>{tradeSide==='buy'?'Buy token':'Sell token'}</button>
    {!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>

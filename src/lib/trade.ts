@@ -410,3 +410,16 @@ export async function executeTrade(args: TradeArgs): Promise<string> {
   await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
   return `${quote.side === 'buy' ? 'Buy' : 'Sell'} confirmed on ${quote.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}.\nMint: ${quote.mint}\nExpected out: ${outText}\nSignature: ${signature}`
 }
+
+/** Percent preset amount. Reserve is kept back so a 100 percent buy still
+ *  leaves SOL for transaction fees and token account rent. */
+export function percentAmount(balance: number, pct: number, reserve = 0): number {
+  if (!Number.isFinite(balance) || balance <= 0) return 0
+  const usable = Math.max(balance - reserve, 0)
+  const value = pct >= 100 ? usable : (balance * pct) / 100
+  return Math.max(Math.min(value, usable), 0)
+}
+export function formatAmountInput(value: number): string {
+  if (value <= 0) return '0'
+  return value.toFixed(9).replace(/0+$/, '').replace(/\.$/, '')
+}
