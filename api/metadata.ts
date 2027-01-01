@@ -56,6 +56,47 @@ async function uploadViaPinata(jwt: string, form: FormData, image: File) {
   return { uri: `https://gateway.pinata.cloud/ipfs/${jsonData.IpfsHash}`, image: imageUri }
 }
 
+
+/** Same upload relay PadHaus uses in production
+ * (pogent-upload.vercel.app/api/pin, see padhaus-site app.js
+ * uploadFileToRelay). POST one file, get back { cid }. */
+async function pinViaRelay(file: File | Blob, filename: string): Promise<string> {
+  const body = new FormData()
+  body.append('file', file, filename)
+  const res = await fetch('https://pogent-upload.vercel.app/api/pin', { method: 'POST', body })
+  const data = await res.json().catch(() => ({})) as { cid?: string }
+  if (!res.ok || !data.cid) throw new Error('relay upload')
+  return data.cid
+}
+
+async function uploadViaRelay(form: FormData, image: File) {
+  const imageCid = await pinViaRelay(image, image.name || 'logo')
+  const imageUri = `https://gateway.pinata.cloud/ipfs/${imageCid}`
+  let bannerUri = ''
+  const banner = form.get('banner')
+  if (banner instanceof File && banner.size > 0) {
+    const bannerCid = await pinViaRelay(banner, banner.name || 'banner')
+    bannerUri = `https://gateway.pinata.cloud/ipfs/${bannerCid}`
+  }
+  const website = String(form.get('website') || '')
+  const metadata = {
+    name: String(form.get('name') || ''),
+    symbol: String(form.get('symbol') || ''),
+    description: String(form.get('description') || ''),
+    image: imageUri,
+    ...(bannerUri ? { banner: bannerUri } : {}),
+    website,
+    ...(website ? { external_url: website } : {}),
+    twitter: String(form.get('twitter') || ''),
+    telegram: String(form.get('telegram') || ''),
+    properties: { files: [{ uri: imageUri, type: image.type || 'image/png' }], category: 'image' },
+  }
+  const metadataCid = await pinViaRelay(
+    new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json',
+  )
+  return { uri: `https://gateway.pinata.cloud/ipfs/${metadataCid}`, image: imageUri }
+}
+
 /** Keyless IPFS metadata upload. The old pump.fun /api/ipfs endpoint is dead
  * (404, verified 1 Jan 2027); pump-api.com serves the same form shape without
  * a key and pins real IPFS metadata readable through public gateways. */
@@ -97,8 +138,12 @@ export default async function handler(req: Request) {
   }
   try {
     const jwt = process.env.PINATA_JWT
-    const result = jwt ? await uploadViaPinata(jwt, form, image) : await uploadKeyless(form, image)
-    return json(result)
+    if (jwt) return json(await uploadViaPinata(jwt, form, image))
+    try {
+      return json(await uploadViaRelay(form, image))
+    } catch {
+      return json(await uploadKeyless(form, image))
+    }
   } catch {
     return json({ error: UPLOAD_ERROR }, 502)
   }

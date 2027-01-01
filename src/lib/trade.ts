@@ -1,0 +1,316 @@
+import BN from 'bn.js'
+import { DynamicBondingCurveClient } from '@meteora-ag/dynamic-bonding-curve-sdk'
+import {
+  OnlinePumpSdk, PUMP_SDK, bondingCurvePda,
+  getBuyTokenAmountFromSolAmount, getSellSolAmountFromTokenAmount,
+} from '@pump-fun/pump-sdk'
+import {
+  ComputeBudgetProgram, Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram,
+  Transaction, TransactionInstruction,
+} from '@solana/web3.js'
+import type { WalletContextState } from '@solana/wallet-adapter-react'
+import type { Route } from './types.ts'
+import { lamportsToSol } from './claim.ts'
+
+const NATIVE_MINT = new PublicKey('So11111111111111111111111111111111111111112')
+const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+
+function createAtaIdempotent(owner: PublicKey, mint: PublicKey): TransactionInstruction {
+  const [ata] = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM,
+  )
+  return new TransactionInstruction({
+    programId: ATA_PROGRAM,
+    keys: [
+      { pubkey: owner, isSigner: true, isWritable: true },
+      { pubkey: ata, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROGRAM, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  })
+}
+
+export type TradeSide = 'buy' | 'sell'
+
+export interface TradeQuote {
+  route: Route
+  side: TradeSide
+  mint: string
+  /** Raw input units: lamports for buy, token smallest units for sell. */
+  amountIn: BN
+  /** Raw expected output units before slippage. */
+  amountOut: BN
+  /** Raw minimum output after the chosen slippage. */
+  minimumAmountOut: BN
+  tokenDecimals: number
+  slippagePct: number
+  detail: string
+}
+
+export function parseDecimalToUnits(value: string, decimals: number): BN {
+  const trimmed = value.trim().replace(',', '.')
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) throw new Error('Amount must be a positive number.')
+  const [whole, frac = ''] = trimmed.split('.')
+  if (frac.length > decimals) throw new Error(`Amount has too many decimal places, max ${decimals}.`)
+  const units = new BN(whole).mul(new BN(10).pow(new BN(decimals)))
+    .add(new BN(frac.padEnd(decimals, '0') || '0'))
+  if (units.isZero()) throw new Error('Amount must be more than zero.')
+  return units
+}
+
+export function unitsToDecimal(units: BN, decimals: number): string {
+  const base = new BN(10).pow(new BN(decimals))
+  const whole = units.div(base).toString()
+  const frac = units.mod(base).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return frac ? `${whole}.${frac}` : whole
+}
+
+function applySlippage(amountOut: BN, slippagePct: number): BN {
+  const bps = Math.round(slippagePct * 100)
+  return amountOut.mul(new BN(10_000 - bps)).div(new BN(10_000))
+}
+
+function parseMint(value: string): PublicKey {
+  const trimmed = value.trim()
+  if (!trimmed) throw new Error('Paste the token contract address (mint) first.')
+  try { return new PublicKey(trimmed) } catch {
+    throw new Error('That is not a valid Solana contract address. Paste the full token CA.')
+  }
+}
+
+async function mintInfo(connection: Connection, mint: PublicKey) {
+  const info = await connection.getParsedAccountInfo(mint, 'confirmed')
+  if (!info.value) throw new Error('Token mint account not found on chain. Check the CA.')
+  const parsed = (info.value.data as { parsed?: { info?: { decimals?: number; supply?: string } } }).parsed
+  return {
+    tokenProgram: info.value.owner,
+    decimals: parsed?.info?.decimals ?? 6,
+    supply: parsed?.info?.supply ? new BN(parsed.info.supply) : null,
+  }
+}
+
+async function quotePump(
+  connection: Connection, mint: PublicKey, side: TradeSide,
+  amountText: string, slippagePct: number,
+): Promise<TradeQuote | null> {
+  const curveInfo = await connection.getAccountInfo(bondingCurvePda(mint), 'confirmed')
+  if (!curveInfo) return null
+  const curve = PUMP_SDK.decodeBondingCurveNullable(curveInfo as never)
+  if (!curve) return null
+  if (curve.quoteMint && !curve.quoteMint.equals(PublicKey.default) && !curve.quoteMint.equals(NATIVE_MINT)) {
+    throw new Error('This pump.fun coin is quoted in a token other than SOL, so Noxara cannot trade it in SOL.')
+  }
+  if (curve.complete) {
+    throw new Error('This pump.fun coin already graduated off the bonding curve. Trade it on PumpSwap or another DEX, Noxara curve trading is for pre-graduation coins.')
+  }
+  const online = new OnlinePumpSdk(connection)
+  const [global, feeConfig, mintData] = await Promise.all([
+    online.fetchGlobal(), online.fetchFeeConfig(), mintInfo(connection, mint),
+  ])
+  const mintSupply = mintData.supply ?? curve.tokenTotalSupply
+  if (side === 'buy') {
+    const amountIn = parseDecimalToUnits(amountText, 9)
+    const amountOut = getBuyTokenAmountFromSolAmount({
+      global, feeConfig, mintSupply, bondingCurve: curve,
+      amount: amountIn, quoteMint: NATIVE_MINT,
+    })
+    if (amountOut.isZero()) throw new Error('Buy amount is too small to receive any token.')
+    return {
+      route: 'pump', side, mint: mint.toBase58(), amountIn, amountOut,
+      minimumAmountOut: applySlippage(amountOut, slippagePct),
+      tokenDecimals: mintData.decimals, slippagePct,
+      detail: 'pump.fun bonding curve. Quote includes pump.fun trading and creator fees.',
+    }
+  }
+  const amountIn = parseDecimalToUnits(amountText, mintData.decimals)
+  const amountOut = getSellSolAmountFromTokenAmount({
+    global, feeConfig, mintSupply, bondingCurve: curve, amount: amountIn,
+  })
+  if (amountOut.isZero()) throw new Error('Sell amount is too small to receive any SOL.')
+  return {
+    route: 'pump', side, mint: mint.toBase58(), amountIn, amountOut,
+    minimumAmountOut: applySlippage(amountOut, slippagePct),
+    tokenDecimals: mintData.decimals, slippagePct,
+    detail: 'pump.fun bonding curve. Quote includes pump.fun trading and creator fees.',
+  }
+}
+
+async function quoteMeteora(
+  connection: Connection, mint: PublicKey, side: TradeSide,
+  amountText: string, slippagePct: number,
+): Promise<TradeQuote | null> {
+  const client = new DynamicBondingCurveClient(connection, 'confirmed')
+  const pool = await client.state.getPoolByBaseMint(mint)
+  if (!pool) return null
+  const rawPool = pool.account as unknown as {
+    poolState?: { config: PublicKey }
+    config?: PublicKey
+  }
+  const configAddress = rawPool.poolState?.config ?? rawPool.config
+  if (!configAddress) throw new Error('Meteora pool config could not be read. Try again.')
+  const [config, mintData] = await Promise.all([
+    client.state.getPoolConfig(configAddress), mintInfo(connection, mint),
+  ])
+  if (!config) throw new Error('Meteora pool config could not be read. Try again.')
+  const quoteMint = (config as unknown as { quoteMint?: PublicKey }).quoteMint
+  if (quoteMint && !quoteMint.equals(NATIVE_MINT)) {
+    throw new Error('This Meteora pool is quoted in a token other than SOL, so Noxara cannot trade it in SOL.')
+  }
+  const activationType = (config as unknown as { activationType?: number }).activationType ?? 0
+  const currentPoint = activationType === 1
+    ? new BN(Math.floor(Date.now() / 1000))
+    : new BN(await connection.getSlot('confirmed'))
+  const amountIn = side === 'buy'
+    ? parseDecimalToUnits(amountText, 9)
+    : parseDecimalToUnits(amountText, mintData.decimals)
+  const quote = client.pool.swapQuote({
+    virtualPool: pool.account,
+    config,
+    swapBaseForQuote: side === 'sell',
+    amountIn,
+    slippageBps: Math.round(slippagePct * 100),
+    hasReferral: false,
+    eligibleForFirstSwapWithMinFee: false,
+    currentPoint,
+  })
+  if (quote.outputAmount.isZero()) throw new Error('Amount is too small for this pool curve.')
+  return {
+    route: 'meteora', side, mint: mint.toBase58(), amountIn,
+    amountOut: quote.outputAmount,
+    minimumAmountOut: quote.minimumAmountOut ?? applySlippage(quote.outputAmount, slippagePct),
+    tokenDecimals: mintData.decimals, slippagePct,
+    detail: 'Meteora DBC pool. Quote includes the pool trading fee.',
+  }
+}
+
+export async function quoteTrade(
+  connection: Connection, mintValue: string, side: TradeSide,
+  amountText: string, slippagePct: number,
+): Promise<TradeQuote> {
+  if (!Number.isFinite(slippagePct) || slippagePct < 0 || slippagePct > 50) {
+    throw new Error('Slippage must be between 0 and 50 percent.')
+  }
+  const mint = parseMint(mintValue)
+  const [meteora, pump] = await Promise.all([
+    quoteMeteora(connection, mint, side, amountText, slippagePct),
+    quotePump(connection, mint, side, amountText, slippagePct),
+  ])
+  if (meteora && pump) {
+    throw new Error('This mint was found on both Meteora DBC and pump.fun, so Noxara will not guess the venue.')
+  }
+  const quote = meteora ?? pump
+  if (!quote) {
+    throw new Error('No Meteora DBC pool and no pump.fun bonding curve was found for that CA. Check the mint address.')
+  }
+  return quote
+}
+
+export async function buildTradeTransaction(
+  connection: Connection, quote: TradeQuote, wallet: PublicKey,
+): Promise<Transaction> {
+  const mint = new PublicKey(quote.mint)
+  if (quote.route === 'meteora') {
+    const client = new DynamicBondingCurveClient(connection, 'confirmed')
+    const pool = await client.state.getPoolByBaseMint(mint)
+    if (!pool) throw new Error('Meteora pool disappeared. Quote again.')
+    const swapTx = await client.pool.swap({
+      owner: wallet,
+      pool: pool.publicKey,
+      amountIn: quote.amountIn,
+      minimumAmountOut: quote.minimumAmountOut,
+      swapBaseForQuote: quote.side === 'sell',
+      referralTokenAccount: null,
+    })
+    if (quote.side === 'sell') {
+      // SDK sell swap expects the WSOL output account to exist and closes it
+      // after, but does not create it. Without this a first-time seller
+      // fails simulation with AccountNotInitialized (3012).
+      swapTx.instructions.unshift(createAtaIdempotent(wallet, NATIVE_MINT))
+    }
+    return swapTx
+  }
+  const online = new OnlinePumpSdk(connection)
+  const [global, mintData] = await Promise.all([online.fetchGlobal(), mintInfo(connection, mint)])
+  const instructions = [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 })]
+  if (quote.side === 'buy') {
+    const state = await online.fetchBuyState(mint, wallet, mintData.tokenProgram)
+    instructions.push(...await PUMP_SDK.buyInstructions({
+      global,
+      bondingCurveAccountInfo: state.bondingCurveAccountInfo,
+      bondingCurve: state.bondingCurve,
+      associatedUserAccountInfo: state.associatedUserAccountInfo,
+      mint, user: wallet,
+      // Exact-token buy: minimum tokens out, hard cap of the SOL budget in.
+      amount: quote.minimumAmountOut,
+      solAmount: quote.amountIn,
+      slippage: 0,
+      tokenProgram: mintData.tokenProgram,
+    }))
+  } else {
+    const state = await online.fetchSellState(mint, wallet, mintData.tokenProgram)
+      .catch((e: Error) => {
+        if (/associated token account not found/i.test(e.message)) {
+          throw new Error('Connected wallet does not hold this token yet, so there is nothing to sell.')
+        }
+        throw e
+      })
+    instructions.push(...await PUMP_SDK.sellInstructions({
+      global,
+      bondingCurveAccountInfo: state.bondingCurveAccountInfo,
+      bondingCurve: state.bondingCurve,
+      mint, user: wallet,
+      // SDK reduces expected SOL out by the slippage percent itself.
+      amount: quote.amountIn,
+      solAmount: quote.amountOut,
+      slippage: quote.slippagePct,
+      tokenProgram: mintData.tokenProgram,
+      mayhemMode: state.bondingCurve.isMayhemMode,
+      cashback: state.bondingCurve.isCashbackCoin,
+    }))
+  }
+  return new Transaction().add(...instructions)
+}
+
+export interface TradeArgs {
+  connection: Connection
+  wallet: WalletContextState
+  mintValue: string
+  side: TradeSide
+  amountText: string
+  slippagePct: number
+  onStatus: (message: string) => void
+}
+
+/** Re-quotes on chain, simulates, and only then asks the wallet to sign. */
+export async function executeTrade(args: TradeArgs): Promise<string> {
+  const wallet = args.wallet.publicKey
+  if (!wallet || !args.wallet.signTransaction) throw new Error('Connect wallet first.')
+  args.onStatus('Quoting on chain...')
+  const quote = await quoteTrade(args.connection, args.mintValue, args.side, args.amountText, args.slippagePct)
+  const outText = quote.side === 'buy'
+    ? `${unitsToDecimal(quote.amountOut, quote.tokenDecimals)} tokens`
+    : `${lamportsToSol(quote.amountOut)} SOL`
+  args.onStatus(`Quote about ${outText} on ${quote.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}. Building transaction...`)
+  const tx = await buildTradeTransaction(args.connection, quote, wallet)
+  const latest = await args.connection.getLatestBlockhash('confirmed')
+  tx.feePayer = wallet
+  tx.recentBlockhash = latest.blockhash
+  const sim = await args.connection.simulateTransaction(tx)
+  if (sim.value.err) {
+    const logs = sim.value.logs?.slice(-6).join('\n') || ''
+    throw new Error(`Trade simulation failed, nothing was sent: ${JSON.stringify(sim.value.err)}${logs ? `\n${logs}` : ''}`)
+  }
+  args.onStatus('Simulation clean. Waiting for wallet signature...')
+  const signed = await args.wallet.signTransaction(tx)
+  const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
+  args.onStatus(`Trade sent ${signature}. Waiting confirmation...`)
+  await args.connection.confirmTransaction(
+    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+    'confirmed',
+  )
+  return `${quote.side === 'buy' ? 'Buy' : 'Sell'} confirmed on ${quote.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}.\nMint: ${quote.mint}\nExpected out: ${outText}\nSignature: ${signature}`
+}

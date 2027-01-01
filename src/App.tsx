@@ -9,6 +9,7 @@ import {
  saveLaunchRecord, type ClaimRouteChoice, type ClaimableInfo, type LaunchRecord,
 } from './lib/claim'
 import { uploadMetadata } from './lib/metadata'
+import { executeTrade, quoteTrade, unitsToDecimal, type TradeQuote, type TradeSide } from './lib/trade'
 import { redistributeSplit } from './lib/split'
 import { signerFromScalar, signerFromSeed, type MintSigner } from './lib/mintSigner'
 import { gpuVanitySearch, probeGpu } from './lib/vanityGpu'
@@ -64,6 +65,7 @@ export default function App(){
  const [status,setStatus]=useState('Connect wallet, set token, choose route, simulate, then deploy.'); const [busy,setBusy]=useState(false)
  const [imageFile,setImageFile]=useState<File|null>(null); const [imagePreview,setImagePreview]=useState(''); const [bannerFile,setBannerFile]=useState<File|null>(null); const [bannerPreview,setBannerPreview]=useState(''); const [launchStep,setLaunchStep]=useState(1); const [pair,setPair]=useState('SOL'); const [copied,setCopied]=useState(false); const [volume,setVolume]=useState(100000)
  const [coinQuery,setCoinQuery]=useState(''); const [coins,setCoins]=useState<any[]>([]); const [coinMsg,setCoinMsg]=useState('Search live Solana pairs by name, ticker, or contract address.')
+ const [tradeMint,setTradeMint]=useState(''); const [tradeSide,setTradeSide]=useState<TradeSide>('buy'); const [tradeAmount,setTradeAmount]=useState('0.1'); const [tradeSlippage,setTradeSlippage]=useState('1'); const [tradeQuote,setTradeQuote]=useState<TradeQuote|null>(null); const [tradeBusy,setTradeBusy]=useState(false); const [tradeMsg,setTradeMsg]=useState('Paste a token CA launched on Meteora DBC or pump.fun, choose buy or sell, then tap Get quote.');
  const [lockAmount,setLockAmount]=useState('10'); const [lockDays,setLockDays]=useState('180'); const [scrollPct,setScrollPct]=useState(0)
  const [launches,setLaunches]=useState<LaunchRecord[]>(()=>{try{return loadLaunchRecords(localStorage)}catch{return[]}})
  const [claimMint,setClaimMint]=useState(''); const [claimRoute,setClaimRoute]=useState<ClaimRouteChoice>('auto')
@@ -198,6 +200,8 @@ export default function App(){
  async function run(simulateOnly:boolean){setBusy(true);try{if(!address)throw new Error('Connect wallet first.');if(total!==100)throw new Error(`Fee split must total 100%. Current total is ${total}%.`);if(!mintRef.current)randomMint();const uri=await ensureMetadataUri();const args={connection,wallet:walletShim,form:{...form,metadataUri:uri},mint:mintRef.current!,onStatus:setStatus};if(simulateOnly){setStatus(await simulateDeploy(args))}else{const result=await deployToken(args);const record:LaunchRecord={mint:mintRef.current!.publicKey.toBase58(),route:form.route,name:form.name.trim(),symbol:form.symbol.trim().toUpperCase(),wallet:address,deployedAt:Date.now()};try{setLaunches(saveLaunchRecord(localStorage,record))}catch{setLaunches(prev=>[record,...prev.filter(r=>r.mint!==record.mint)])}setClaimMint(record.mint);setClaimRoute(record.route);setClaimInfo(null);setClaimMsg('Launch saved in this browser. Open Creator earnings, tap Check claimable, then Claim fee when creator fee is waiting.');setStatus(`${result}\nSaved to Creator earnings in this browser for fee claiming.`)} }catch(e){setStatus(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
  async function checkClaim(mintValue=claimMint,routeChoice=claimRoute){if(!address){setClaimMsg('Connect the deployer wallet first, then check claimable.');setWalletOpen(true);return}setClaimBusy(true);setClaimMsg('Reading waiting creator fee on chain...');try{const info=await checkClaimable(connection,mintValue,new PublicKey(address),routeChoice);setClaimInfo(info);setClaimMsg(info.canClaim?`Claimable found on ${info.route==='meteora'?'Meteora DBC':'pump.fun'}. Tap Claim fee, simulation runs first, then your wallet asks for signature.`:(info.claimBlockedReason||'Nothing to claim right now.'))}catch(e){setClaimInfo(null);setClaimMsg(humanizeClaimError(e))}finally{setClaimBusy(false)}}
  async function runClaim(){if(!address){setClaimMsg('Connect the deployer wallet first, then claim.');setWalletOpen(true);return}setClaimBusy(true);try{const result=await claimCreatorFee({connection,wallet:walletShim,mintValue:claimMint,choice:claimRoute,onStatus:setClaimMsg});setClaimMsg(result);const info=await checkClaimable(connection,claimMint,new PublicKey(address),claimRoute).catch(()=>null);setClaimInfo(info)}catch(e){setClaimMsg(humanizeClaimError(e))}finally{setClaimBusy(false)}}
+ async function getTradeQuote(){setTradeBusy(true);setTradeMsg('Reading curve and quoting on chain...');try{const q=await quoteTrade(connection,tradeMint,tradeSide,tradeAmount,Number(tradeSlippage));setTradeQuote(q);setTradeMsg(`Quote ready on ${q.route==='meteora'?'Meteora DBC':'pump.fun'}. Connect wallet, then tap ${tradeSide==='buy'?'Buy':'Sell'}. Simulation runs before signing.`)}catch(e){setTradeQuote(null);setTradeMsg(e instanceof Error?e.message:String(e))}finally{setTradeBusy(false)}}
+ async function runTrade(){if(!address){setTradeMsg('Connect wallet first, then trade.');setWalletOpen(true);return}setTradeBusy(true);try{const result=await executeTrade({connection,wallet:walletShim,mintValue:tradeMint,side:tradeSide,amountText:tradeAmount,slippagePct:Number(tradeSlippage),onStatus:setTradeMsg});setTradeMsg(result);setTradeQuote(null)}catch(e){setTradeMsg(e instanceof Error?e.message:String(e))}finally{setTradeBusy(false)}}
  function pickLaunch(record:LaunchRecord){setClaimMint(record.mint);setClaimRoute(record.route);setClaimInfo(null);if(address)checkClaim(record.mint,record.route);else setClaimMsg('Connect the deployer wallet first, then tap Check claimable.')}
  function downloadManifest(){const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='noxara-launch-manifest.json';a.click();URL.revokeObjectURL(url)}
  async function searchCoins(){if(!coinQuery.trim())return;setCoinMsg('Searching live Solana pairs...');try{const r=await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(coinQuery.trim())}`);const j=await r.json();const pairs=(j.pairs||[]).filter((p:any)=>p.chainId==='solana').slice(0,12);setCoins(pairs);setCoinMsg(pairs.length?`${pairs.length} Solana pairs found.`:'No Solana pair found for that search.')}catch{setCoinMsg('Coin search could not reach DexScreener. Try again.')} }
@@ -245,11 +249,26 @@ export default function App(){
    <div className="legend">{splitMeta.map(s=><div key={s.key}><span><i className="dot" style={{background:s.color}}/>{s.label}</span><b>{form.split[s.key]}%</b></div>)}</div></div>
   </header>
 
-  <section id="trade" className="card"><div className="kicker">Trade</div><h2>Route and fee preview</h2>
+  <section id="trade" className="card"><div className="kicker">Trade</div><h2>Buy and sell</h2>
+   <p className="muted">Trade tokens on their Meteora DBC pool or pump.fun bonding curve, in SOL. Paste the token CA, get a live quote, simulation runs before your wallet signs.</p>
+   <label>Token contract address (mint CA)</label>
+   <input value={tradeMint} placeholder="Paste token CA" onChange={e=>{setTradeMint(e.target.value);setTradeQuote(null)}}/>
+   <div className="routeGrid">{(['buy','sell'] as TradeSide[]).map(side=><button key={side} className={`route ${tradeSide===side?'active':''}`} onClick={()=>{setTradeSide(side);setTradeQuote(null)}}><b>{side==='buy'?'Buy with SOL':'Sell for SOL'}</b></button>)}</div>
+   <div className="grid2"><div><label>{tradeSide==='buy'?'Amount SOL to spend':'Amount tokens to sell'}</label><input inputMode="decimal" value={tradeAmount} onChange={e=>{setTradeAmount(e.target.value);setTradeQuote(null)}}/></div>
+   <div><label>Slippage percent</label><input inputMode="decimal" value={tradeSlippage} onChange={e=>{setTradeSlippage(e.target.value);setTradeQuote(null)}}/></div></div>
+   <div className="actions"><button className="btn secondary" disabled={tradeBusy||!tradeMint.trim()} onClick={getTradeQuote}>{tradeBusy?'Working...':'Get quote'}</button>
+   <button className="btn" disabled={tradeBusy||!tradeQuote} onClick={runTrade}>{tradeSide==='buy'?'Buy token':'Sell token'}</button>
+   {!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
+   {tradeQuote&&<div className="result">Venue {tradeQuote.route==='meteora'?'Meteora DBC':'pump.fun'} · {tradeQuote.side==='buy'?'Buy':'Sell'}<br/>
+   You {tradeQuote.side==='buy'?`spend up to ${lamportsToSol(tradeQuote.amountIn)} SOL`:`sell ${unitsToDecimal(tradeQuote.amountIn,tradeQuote.tokenDecimals)} tokens`}<br/>
+   Expected out: {tradeQuote.side==='buy'?`${unitsToDecimal(tradeQuote.amountOut,tradeQuote.tokenDecimals)} tokens`:`${lamportsToSol(tradeQuote.amountOut)} SOL`}<br/>
+   Minimum out after {tradeQuote.slippagePct}% slippage: {tradeQuote.side==='buy'?`${unitsToDecimal(tradeQuote.minimumAmountOut,tradeQuote.tokenDecimals)} tokens`:`${lamportsToSol(tradeQuote.minimumAmountOut)} SOL`}<br/>{tradeQuote.detail}</div>}
+   <div className="result" style={{whiteSpace:'pre-wrap'}}>{tradeMsg}</div>
+   <h3>Route fee preview</h3>
    <div className="routeGrid">{(['meteora','pump'] as Route[]).map(r=><button key={r} className={`route ${form.route===r?'active':''}`} onClick={()=>patch({route:r})}><b>{ROUTE_FEES[r].label}</b><p className="muted">Trader {ROUTE_FEES[r].traderPct}% · Creator {ROUTE_FEES[r].creatorPct}% · Platform {r==='meteora'?'0.312%':'0%'}</p></button>)}</div>
    <label>Trading volume USD</label><input type="number" value={volume} onChange={e=>setVolume(Number(e.target.value||0))}/>
    <div className="result">Trader fees ${ (volume*fee.traderPct/100).toLocaleString(undefined,{maximumFractionDigits:2}) } · Creator ${creatorFee.toLocaleString(undefined,{maximumFractionDigits:2})} · Noxara platform ${platformFee.toLocaleString(undefined,{maximumFractionDigits:2})}</div>
-   <p className="muted small">Trading opens on the route where each coin launches. This preview uses curve fees before graduation.</p></section>
+   <p className="muted small">Fee preview uses curve fees before graduation. Graduated pump.fun coins trade on PumpSwap, not the curve.</p></section>
 
   <section id="coins" className="card"><div className="kicker">Coins</div><h2>Find a Solana coin</h2>
    <div className="searchRow"><input placeholder="Name, ticker, or contract address" value={coinQuery} onChange={e=>setCoinQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&searchCoins()}/><button className="btn" onClick={searchCoins}>Search</button></div>
