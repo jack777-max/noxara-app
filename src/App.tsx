@@ -404,6 +404,7 @@ export default function App(){
     <input aria-label="Suffix" value={suffix} maxLength={4} placeholder="suffix" disabled={searching} onChange={e=>setSuffix(e.target.value)}/>
     <button className="btn" type="submit" disabled={searching}>{searching?'Finding...':'Find it'}</button>
    </form>
+   <p className="muted suffixHint">Max 4 letters</p>
    {homeFind&&<p className="muted">{searching?`Finding your address… ${checked.toLocaleString()} checked · ${speed.toLocaleString()}/sec`:searchStatus}{mintAddress&&!searching?<><br/><code>{mintAddress}</code></>:null}</p>}
    <div className="actions"><button className="btn secondary" onClick={()=>go('coins')}>Coins</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
    </div>
@@ -512,15 +513,7 @@ export default function App(){
   </section>}
 
   {section==='launch'&&<section className="homeSections">
-   <div className="kicker">Letters</div><h2>Four letters stay fast on a phone.</h2>
-   <p className="muted">Your browser digs through addresses. The mint secret never leaves this tab.</p>
-   <div className="ladder">
-    <div><b>…nox</b><span>3 letters · about 24k tries</span></div>
-    <div><b>…burn</b><span>4 letters · about 707k tries</span></div>
-    <div><b>nox…</b><span>prefix works too</span></div>
-    <div><b>no…xa</b><span>prefix plus suffix, max 4 total</span></div>
-   </div>
-   <div className="kicker sectionGap">How it works</div><h2>Letters in. Coin out. Fees set by you.</h2>
+   <div className="kicker">How it works</div><h2>Letters in. Coin out. Fees set by you.</h2>
    <div className="steps3">
     <div><i>1</i><b>Pick</b><p>Find a CA ending or starting with your letters.</p></div>
     <div><i>2</i><b>Design</b><p>Name, ticker, logo, venue, pair, fee split.</p></div>

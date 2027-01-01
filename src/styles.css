@@ -208,14 +208,12 @@ body::after{background:radial-gradient(520px 300px at 78% 12%,#5cc3ff30,transpar
 /* Home sections and footer */
 .homeSections{margin:30px 0}
 .sectionGap{margin-top:42px}
-.ladder,.steps3,.venueCards{display:grid;gap:10px;margin-top:16px}
-.ladder{grid-template-columns:repeat(2,1fr)}
+.steps3,.venueCards{display:grid;gap:10px;margin-top:16px}
 .steps3{grid-template-columns:repeat(3,1fr)}
 .venueCards{grid-template-columns:repeat(2,1fr)}
-.ladder div,.steps3 div,.venueCards div{background:linear-gradient(160deg,#152b38d9,#071218d9);border:1px solid #425f70;border-radius:19px;padding:17px;transition:transform .18s,box-shadow .18s,border-color .18s}
-.ladder div:hover,.steps3 div:hover,.venueCards div:hover{border-color:#e9e6f4;box-shadow:0 0 24px #5cc3ff55;}
-.ladder b{display:block;font-size:24px;color:#f6f4fb;text-shadow:0 0 16px #7fd4ff77}
-.ladder span,.steps3 p,.venueCards p{color:#c9c2e4;line-height:1.55}
+.steps3 div,.venueCards div{background:linear-gradient(160deg,#152b38d9,#071218d9);border:1px solid #425f70;border-radius:19px;padding:17px;transition:transform .18s,box-shadow .18s,border-color .18s}
+.steps3 div:hover,.venueCards div:hover{border-color:#e9e6f4;box-shadow:0 0 24px #5cc3ff55;}
+.steps3 p,.venueCards p{color:#c9c2e4;line-height:1.55}
 .steps3 i{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--silver);color:#12222b;font-style:normal;font-weight:950;margin-bottom:10px;box-shadow:0 0 20px #cfc9e677}
 .steps3 b,.venueCards b{font-size:19px}
 .homeCta{margin-top:42px;text-align:center;padding:34px 18px;border:1px solid #4e758b;border-radius:28px;background:radial-gradient(360px 200px at 50% 0%,#5cc3ff44,transparent 70%),#071218}
@@ -228,7 +226,7 @@ body::after{background:radial-gradient(520px 300px at 78% 12%,#5cc3ff30,transpar
 .footerCols button{background:none;border:0;color:var(--muted);text-align:left;padding:0;cursor:pointer}
 .footerCols button:hover{color:#fff;text-shadow:0 0 14px #7fd4ff}
 .footerRisk{color:#83a3b6;line-height:1.6;font-size:13px}
-@media(max-width:700px){.steps3{grid-template-columns:1fr}.ladder,.venueCards{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.steps3{grid-template-columns:1fr}.venueCards{grid-template-columns:1fr 1fr}}
 .fb5,.fb6{bottom:23%}
 @media(max-width:700px){.groupNav{display:none}.hero{padding-top:26px}}
 
@@ -271,9 +269,8 @@ p,.muted{font-size:14.5px;line-height:1.55}
 .btn{font-size:15px}
 label{font-size:11px}
 .small,small{font-size:12.5px}
-.venueCards p,.steps3 p,.ladder span{font-size:13.5px;line-height:1.5}
+.venueCards p,.steps3 p{font-size:13.5px;line-height:1.5}
 .venueCards b,.steps3 b{font-size:18px}
-.ladder b{font-size:22px}
 .faqItem summary{font-size:16px}
 .faqItem p{font-size:14px}
 .coinCardName b{font-size:17px}
@@ -287,10 +284,9 @@ label{font-size:11px}
 .homeSections h2{color:#0b1c28}
 .homeSections .kicker{color:#0077cc;font-weight:900}
 .homeSections .muted{color:#43586a}
-.homeSections .ladder div,.homeSections .steps3 div{background:#ffffff;border:1px solid #d7e2ea;box-shadow:0 10px 28px #7d99ad22}
-.homeSections .ladder div:hover,.homeSections .steps3 div:hover,.homeSections .venueCards div:hover{border-color:#5cc3ff;box-shadow:0 14px 34px #5cc3ff33}
-.homeSections .ladder b{color:#0b1c28;text-shadow:none}
-.homeSections .ladder span,.homeSections .steps3 p,.homeSections .venueCards p{color:#43586a}
+.homeSections .steps3 div{background:#ffffff;border:1px solid #d7e2ea;box-shadow:0 10px 28px #7d99ad22}
+.homeSections .steps3 div:hover,.homeSections .venueCards div:hover{border-color:#5cc3ff;box-shadow:0 14px 34px #5cc3ff33}
+.homeSections .steps3 p,.homeSections .venueCards p{color:#43586a}
 .homeSections .steps3 i{background:linear-gradient(135deg,#5cc3ff,#0077cc);color:#fff;box-shadow:0 8px 20px #5cc3ff66}
 .homeSections .venueCard{border:1px solid #d7e2ea;box-shadow:0 10px 28px #7d99ad22;color:#0b1c28}
 .homeSections .vMeteora{background:linear-gradient(160deg,#e3f2fd,#ffffff)}
@@ -317,3 +313,5 @@ label{font-size:11px}
 .homeSections .faqItem p{color:#43586a}
 .homeSections .homeCta{background:radial-gradient(360px 200px at 50% 0%,#5cc3ff55,transparent 70%),#071826;border-color:#1d4b66;color:#ffffff}
 .homeSections .homeCta h2{color:#ffffff}
+
+.suffixHint{margin:10px 4px 0;font-size:14px}
