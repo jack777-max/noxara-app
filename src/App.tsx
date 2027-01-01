@@ -32,8 +32,8 @@ const menu: Array<{id:Section|'x';label:string;icon:string;group:string}> = [
  {id:'portfolio',label:'Portfolio',icon:'▦',group:'Account'},{id:'platform',label:'Platform',icon:'%',group:'Account'},{id:'noxa',label:'$NOXA',icon:'N',group:'Account'},{id:'x',label:'X',icon:'𝕏',group:'Account'},
 ]
 const splitMeta: Array<{key:keyof FeeSplit;label:string;color:string}> = [
- {key:'creator',label:'Creator wallet',color:'#b7ff2a'},{key:'buybackBurn',label:'Buyback and burn',color:'#ff4ecd'},
- {key:'holderRewards',label:'Holder rewards',color:'#2ee6c8'},{key:'treasury',label:'Treasury',color:'#9d5cff'},{key:'team',label:'Team',color:'#ffb020'},
+ {key:'creator',label:'Creator wallet',color:'#e9e6f4'},{key:'buybackBurn',label:'Buyback and burn',color:'#ff4ecd'},
+ {key:'holderRewards',label:'Holder rewards',color:'#a79fc4'},{key:'treasury',label:'Treasury',color:'#9d5cff'},{key:'team',label:'Team',color:'#ffb020'},
 ]
 type WalletDef={name:string;logo:string;paths:string[][]}
 const walletDefs:WalletDef[]=[
@@ -353,7 +353,7 @@ export default function App(){
 
   <nav>
    <button className="iconBtn" aria-label="Open menu" onClick={()=>setDrawer(true)}>☰</button>
-   <button className="logo" onClick={()=>scrollTo({top:0,behavior:'smooth'})}><img className="mark" src="/logo.webp" alt="Noxara logo"/><span>NOX<b>ARA</b></span></button>
+   <button className="logo" onClick={()=>scrollTo({top:0,behavior:'smooth'})}><img className="mark" src="/logo.webp" alt="Noxara logo"/><span className="chromeText">NOXARA</span></button>
    <div className="navLinks">{menu.slice(0,7).map(m=><button key={m.id} className={section===m.id?'active':''} onClick={()=>go(m.id as Section)}>{m.label}</button>)}</div>
    {address?<button className="walletBtn" onClick={()=>setProfileOpen(!profileOpen)}>{short(address)}</button>:<button className="walletBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}
   </nav>
@@ -361,12 +361,12 @@ export default function App(){
 
   <div className="groupNav">{['Market','Create','Account'].map(group=><div key={group} className="groupBlock"><div className="drawerGroup">{group}</div><div className="groupItems">{menu.filter(m=>m.group===group).map(m=>m.id==='x'
       ?<button key={m.id} className="groupItem disabled" disabled><i>{m.icon}</i>X</button>
-      :<button key={m.id} className={`groupItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.label}</button>)}</div></div>)}</div>
+      :<button key={m.id} className={`groupItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.id==='noxa'?<span className="chromeText">{m.label}</span>:m.label}</button>)}</div></div>)}</div>
   {drawer&&<><div className="scrim" onClick={()=>setDrawer(false)}/><aside className="drawer">
-    <div className="drawerHead"><img src="/logo.webp" alt=""/><div><b>NOXARA</b><small>noxasol.fun · $NOXA</small></div><button className="iconBtn" onClick={()=>setDrawer(false)}>×</button></div>
+    <div className="drawerHead"><img src="/logo.webp" alt=""/><div><b className="chromeText">NOXARA</b><small>noxasol.fun · <span className="chromeText">$NOXA</span></small></div><button className="iconBtn" onClick={()=>setDrawer(false)}>×</button></div>
     {['Market','Create','Account'].map(group=><div key={group}><div className="drawerGroup">{group}</div>{menu.filter(m=>m.group===group).map(m=>m.id==='x'
       ?<button key={m.id} className="drawerItem disabled" disabled><i>{m.icon}</i>X<small>handle not announced yet</small></button>
-      :<button key={m.id} className={`drawerItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.label}</button>)}</div>)}
+      :<button key={m.id} className={`drawerItem ${section===m.id?'active':''}`} onClick={()=>go(m.id as Section)}><i>{m.icon}</i>{m.id==='noxa'?<span className="chromeText">{m.label}</span>:m.label}</button>)}</div>)}
     
   </aside></>}
 
@@ -383,7 +383,7 @@ export default function App(){
    <h1>Launch.<br/>Then <span>autopilot.</span></h1>
    <p className="lead">Meteora or pump.fun. Creator fees on autopilot.</p>
    <div className="actions"><button className="btn" onClick={()=>go('search')}>Find contract address</button><button className="btn secondary" onClick={()=>go('launch')}>Start launch</button>{!address&&<button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button>}</div>
-   <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span>Noxara platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
+   <div className="stats"><div><b>3%</b><span>Meteora trader fee</span></div><div><b>2.088%</b><span>creator share</span></div><div><b>0.312%</b><span><span className="chromeText">Noxara</span> platform</span></div><div><b>1.25%</b><span>pump.fun trader fee</span></div></div></div>
    <div className="card heroCard"><div className="kicker">Creator fee per $100k volume</div><div className="big">${(100000*fee.creatorPct/100).toLocaleString()}</div>
    <p className="muted">{fee.label} · Trader {fee.traderPct}% · Creator {fee.creatorPct}%{form.route==='meteora'?' · Noxara 0.312%':''}</p>
    <div className="bar">{splitMeta.map(s=><div key={s.key} style={{width:`${form.split[s.key]}%`,background:s.color}}/>)}</div>
@@ -542,7 +542,7 @@ export default function App(){
    {address?<><div className="result">{walletName} · {address}<br/>Balance {balance===null?'checking...':`${balance.toFixed(4)} SOL`}</div>{launches.filter(r=>r.wallet===address).length>0?<div className="coinGrid">{launches.filter(r=>r.wallet===address).map(r=><div key={r.mint} className="coin"><b>{r.name||'Token'} ${r.symbol}</b><span>{r.route==='meteora'?'Meteora DBC':'pump.fun'} · {new Date(r.deployedAt).toLocaleString()}</span><code>{r.mint}</code><div className="actions"><a className="btn secondary" href={`https://solscan.io/token/${r.mint}`} target="_blank" rel="noreferrer">Explorer</a><button className="btn secondary" onClick={()=>openToken(r.mint,{name:r.name,symbol:r.symbol,route:r.route,wallet:r.wallet})}>Swap</button><button className="btn secondary" onClick={()=>{pickLaunch(r);go('creator')}}>Claim fee</button></div></div>)}</div>:<div className="empty">No launch yet.</div>}<div className="actions"><button className="btn secondary" onClick={()=>navigator.clipboard.writeText(address)}>Copy address</button><button className="btn secondary" onClick={disconnect}>Disconnect</button></div></>
    :<><button className="btn connectBtn" onClick={()=>setWalletOpen(true)}>Connect wallet</button></>}</section>}
 
-  {section==='noxa'&&<section id="noxa" className="card noxaCard"><img src="/logo.webp" alt="Noxara logo"/><div><div className="kicker">Platform token</div><h2>$NOXA</h2><p className="muted">Coming soon.</p><button className="btn secondary" disabled>Coming soon</button></div></section>}
+  {section==='noxa'&&<section id="noxa" className="card noxaCard"><img src="/logo.webp" alt="Noxara logo"/><div><div className="kicker">Platform token</div><h2 className="chromeText">$NOXA</h2><p className="muted">Coming soon.</p><button className="btn secondary" disabled>Coming soon</button></div></section>}
 
   {section==='token'&&detailMint&&<section id="token" className="card">
    <div className="kicker">Coin</div>
@@ -572,6 +572,6 @@ export default function App(){
    {swapPanel}
   </section>}
 
-  <footer className="footer"><img src="/logo.webp" alt=""/><div><b>NOXARA</b> · noxasol.fun<br/></div></footer>
+  <footer className="footer"><img src="/logo.webp" alt=""/><div><b className="chromeText">NOXARA</b> · noxasol.fun<br/></div></footer>
  </div>
 }
