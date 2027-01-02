@@ -194,43 +194,62 @@ export async function claimAllPlatformFees(args: {
   const results: PlatformClaimResult[] = []
   for (const row of waiting) {
     args.onStatus(`Claiming ${lamportsToSol(row.claimableLamports)} SOL platform fee from ${row.coin.name} $${row.coin.symbol}...`)
-    let tx: Transaction
-    if (row.coin.route === 'meteora') {
-      const client = new DynamicBondingCurveClient(args.connection, 'confirmed')
-      tx = await client.partner.claimPartnerTradingFeeToReceiver({
-        feeClaimer: wallet,
-        payer: wallet,
-        pool: new PublicKey(row.sourceAccount!),
-        maxBaseAmount: row.claimableBaseUnits,
-        maxQuoteAmount: row.claimableLamports,
-        receiver: wallet,
-      })
-    } else {
-      const online = new OnlinePumpSdk(args.connection)
-      const result = await online.buildDistributeCreatorFeesInstructions(
-        new PublicKey(row.coin.mint), { payer: wallet },
-      )
-      tx = new Transaction().add(
-        ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
-        ...result.instructions,
-      )
+    // A blockhash can die between simulation, wallet approval, and
+    // broadcast, or a lagging RPC can reject a valid one. That is how a
+    // signed claim failed on 2 Jan 2027 without ever landing. Rebuild
+    // with a fresh blockhash and ask for a new signature instead of
+    // leaving the user with a dead approval.
+    let signature: string | null = null
+    for (let attempt = 1; attempt <= 3 && !signature; attempt++) {
+      let tx: Transaction
+      if (row.coin.route === 'meteora') {
+        const client = new DynamicBondingCurveClient(args.connection, 'confirmed')
+        tx = await client.partner.claimPartnerTradingFeeToReceiver({
+          feeClaimer: wallet,
+          payer: wallet,
+          pool: new PublicKey(row.sourceAccount!),
+          maxBaseAmount: row.claimableBaseUnits,
+          maxQuoteAmount: row.claimableLamports,
+          receiver: wallet,
+        })
+      } else {
+        const online = new OnlinePumpSdk(args.connection)
+        const result = await online.buildDistributeCreatorFeesInstructions(
+          new PublicKey(row.coin.mint), { payer: wallet },
+        )
+        tx = new Transaction().add(
+          ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+          ...result.instructions,
+        )
+      }
+      const latest = await args.connection.getLatestBlockhash('confirmed')
+      tx.feePayer = wallet
+      tx.recentBlockhash = latest.blockhash
+      const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
+      if (size > 1232) {
+        throw new Error(`Claim transaction for ${row.coin.symbol} is too large to send in one piece. Nothing was sent for that coin.`)
+      }
+      const sim = await args.connection.simulateTransaction(tx)
+      if (sim.value.err) {
+        if (sim.value.err === 'BlockhashNotFound' && attempt < 3) continue
+        throw new Error(`Claim simulation for ${row.coin.symbol} did not pass, so nothing was sent for that coin. Check platform earnings again, keep a little SOL for gas, then claim once more.`)
+      }
+      args.onStatus(attempt === 1
+        ? `Simulation clean for ${row.coin.symbol}. Waiting for platform wallet signature...`
+        : `Blockhash expired before broadcast, nothing was sent. Rebuilt ${row.coin.symbol} claim, please approve again in your wallet...`)
+      const signed = await args.wallet.signTransaction(tx)
+      try {
+        // Simulation already passed, skip the second preflight that a
+        // lagging RPC can fail with BlockhashNotFound after approval.
+        signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: true })
+      } catch (e) {
+        if (/blockhash not found|block height exceeded/i.test(e instanceof Error ? e.message : String(e)) && attempt < 3) continue
+        throw e
+      }
+      args.onStatus(`Claim sent for ${row.coin.symbol} ${signature}. Waiting confirmation...`)
+      await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
     }
-    const latest = await args.connection.getLatestBlockhash('confirmed')
-    tx.feePayer = wallet
-    tx.recentBlockhash = latest.blockhash
-    const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
-    if (size > 1232) {
-      throw new Error(`Claim transaction for ${row.coin.symbol} is too large to send in one piece. Nothing was sent for that coin.`)
-    }
-    const sim = await args.connection.simulateTransaction(tx)
-    if (sim.value.err) {
-      throw new Error(`Claim simulation for ${row.coin.symbol} did not pass, so nothing was sent for that coin. Check platform earnings again, keep a little SOL for gas, then claim once more.`)
-    }
-    args.onStatus(`Simulation clean for ${row.coin.symbol}. Waiting for platform wallet signature...`)
-    const signed = await args.wallet.signTransaction(tx)
-    const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
-    args.onStatus(`Claim sent for ${row.coin.symbol} ${signature}. Waiting confirmation...`)
-    await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
+    if (!signature) throw new Error(`Claim for ${row.coin.symbol} could not broadcast after 3 tries. Nothing was claimed, the fee is still waiting. Tap Claim all again.`)
     results.push({ coin: row.coin, lamports: row.claimableLamports, signature })
   }
   return results

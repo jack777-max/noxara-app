@@ -28,15 +28,29 @@ const RETRYABLE_CODES = new Set([
 const RETRYABLE_MESSAGE =
   /access forbidden|forbidden|rate limit|too many requests|paid plan|personal token|api key|not on this plan|not available on free|upgrade your|too many accounts/i
 
-export function isRetryableRpcResponse(status: number, bodyText: string): boolean {
+export function isRetryableRpcResponse(status: number, bodyText: string, method?: string): boolean {
   if (status === 403 || status === 408 || status === 425 || status === 429 || status >= 500) return true
   if (!bodyText) return status !== 200
   try {
     const parsed = JSON.parse(bodyText) as unknown
     const items = Array.isArray(parsed) ? parsed : [parsed]
     return items.some(item => {
-      const error = (item as { error?: { code?: number; message?: string } } | null)?.error
+      const entry = item as {
+        error?: { code?: number; message?: string }
+        result?: { value?: { err?: unknown } }
+      } | null
+      // A lagging endpoint can answer BlockhashNotFound for a blockhash
+      // that is valid network wide. Seen live 2 Jan 2027 on PublicNode:
+      // its own fresh blockhash simulated as BlockhashNotFound there,
+      // clean on other endpoints. The signed claim then died at
+      // preflight and never broadcast. Retry the same request on the
+      // next endpoint. Re-sending the same signed transaction is safe,
+      // the signature is identical.
+      if (method === 'simulateTransaction' && entry?.result?.value?.err === 'BlockhashNotFound') return true
+      const error = entry?.error
       if (!error) return false
+      if (method === 'sendTransaction'
+        && typeof error.message === 'string' && /blockhash not found/i.test(error.message)) return true
       if (typeof error.code === 'number' && RETRYABLE_CODES.has(error.code)) return true
       return typeof error.message === 'string' && RETRYABLE_MESSAGE.test(error.message)
     })
@@ -44,6 +58,15 @@ export function isRetryableRpcResponse(status: number, bodyText: string): boolea
     // Non-JSON body from an RPC endpoint is a transport failure, try next.
     return true
   }
+}
+
+function rpcMethodOf(init?: { body?: unknown }): string | undefined {
+  try {
+    if (typeof init?.body !== 'string') return undefined
+    const parsed = JSON.parse(init.body) as { method?: unknown } | Array<{ method?: unknown }>
+    const first = Array.isArray(parsed) ? parsed[0] : parsed
+    return typeof first?.method === 'string' ? first.method : undefined
+  } catch { return undefined }
 }
 
 type FetchInput = Parameters<typeof fetch>[0]
@@ -74,7 +97,7 @@ export function rpcFetch(info: FetchInput, init?: FetchInit): Promise<Response> 
           clearTimeout(timer)
         }
         const text = await response.clone().text().catch(() => '')
-        if (!isRetryableRpcResponse(response.status, text)) return response
+        if (!isRetryableRpcResponse(response.status, text, rpcMethodOf(init))) return response
         lastResponse = response
       } catch (error) {
         lastError = error

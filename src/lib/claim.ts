@@ -319,20 +319,34 @@ export async function claimCreatorFee(args: ClaimArgs): Promise<string> {
     throw new Error(`Claimable fee is ${lamportsToSol(info.claimableLamports)} SOL, but this wallet holds almost no SOL to pay the claim transaction gas, and the waiting fee cannot pay its own gas. Send a little SOL to this wallet first, then claim.`)
   }
   args.onStatus(`Claimable ${lamportsToSol(info.claimableLamports)} SOL on ${info.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}. Building claim transaction...`)
-  const tx = await buildClaimTransaction(args.connection, info, wallet)
-  const latest = await args.connection.getLatestBlockhash('confirmed')
-  tx.feePayer = wallet
-  tx.recentBlockhash = latest.blockhash
-  const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
-  if (size > 1232) throw new Error('Claim transaction is too large to send in one piece. Nothing was sent.')
-  const sim = await args.connection.simulateTransaction(tx)
-  if (sim.value.err) {
-    throw new Error('Claim simulation did not pass, so nothing was sent. Check claimable again, keep a little SOL for gas, then claim once more.')
+  // Same dead blockhash guard as platform claim: rebuild and re-sign
+  // instead of dying after wallet approval.
+  let signature: string | null = null
+  for (let attempt = 1; attempt <= 3 && !signature; attempt++) {
+    const tx = await buildClaimTransaction(args.connection, info, wallet)
+    const latest = await args.connection.getLatestBlockhash('confirmed')
+    tx.feePayer = wallet
+    tx.recentBlockhash = latest.blockhash
+    const size = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length
+    if (size > 1232) throw new Error('Claim transaction is too large to send in one piece. Nothing was sent.')
+    const sim = await args.connection.simulateTransaction(tx)
+    if (sim.value.err) {
+      if (sim.value.err === 'BlockhashNotFound' && attempt < 3) continue
+      throw new Error('Claim simulation did not pass, so nothing was sent. Check claimable again, keep a little SOL for gas, then claim once more.')
+    }
+    args.onStatus(attempt === 1
+      ? 'Simulation clean. Waiting for wallet signature...'
+      : 'Blockhash expired before broadcast, nothing was sent. Rebuilt claim, please approve again in your wallet...')
+    const signed = await args.wallet.signTransaction(tx)
+    try {
+      signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: true })
+    } catch (e) {
+      if (/blockhash not found|block height exceeded/i.test(e instanceof Error ? e.message : String(e)) && attempt < 3) continue
+      throw e
+    }
+    args.onStatus(`Claim sent ${signature}. Waiting confirmation...`)
+    await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
   }
-  args.onStatus('Simulation clean. Waiting for wallet signature...')
-  const signed = await args.wallet.signTransaction(tx)
-  const signature = await args.connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
-  args.onStatus(`Claim sent ${signature}. Waiting confirmation...`)
-  await confirmSignature(args.connection, signature, latest.lastValidBlockHeight)
+  if (!signature) throw new Error('Claim could not broadcast after 3 tries. Nothing was claimed, the fee is still waiting. Tap Claim fee again.')
   return `Claim confirmed.\nRoute: ${info.route === 'meteora' ? 'Meteora DBC' : 'pump.fun'}\nMint: ${info.mint}\nClaimable checked before claim: ${lamportsToSol(info.claimableLamports)} SOL\nSignature: ${signature}`
 }
